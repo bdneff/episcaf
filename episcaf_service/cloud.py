@@ -143,6 +143,21 @@ def owned(owner, rid):
     return r
 
 
+def cancel(owner, rid):
+    """Request cancellation of an in-flight Gemini run. The web account can only write the request
+    bucket, so we drop a cancel marker next to the handoff bundle; the cluster worker reads it, runs
+    scancel and writes a 'canceled' terminal. A manual scancel on Gemini is caught the same way (the
+    worker maps the CANCELLED Slurm state to 'canceled')."""
+    r = status(owner, owned(owner, rid))                 # current live stage
+    if r["stage"] in ("completed", "failed", "canceled"):
+        return r                                         # already finished; nothing to cancel
+    if r["backend"] != "manual-gemini":
+        raise HTTPException(409, "This run can't be canceled.")
+    store().blob(f"inbox/{owner}/{rid}/cancel.json").upload_from_string(
+        json.dumps({"requested": time.time(), "by": owner}), content_type="application/json")
+    return dict(r, stage="canceling", reason="Cancellation requested; stopping the cluster job.")
+
+
 def launch(owner, rid):
     from google.api_core.exceptions import PreconditionFailed
     blob = record_blob(owner, rid)

@@ -298,6 +298,20 @@ def launch(rid: str, name=Depends(owner)):
         return dict(owned(db, rid, name))
 
 
+@router.post("/runs/{rid}/cancel")
+def cancel(rid: str, name=Depends(owner)):
+    if mode() in HOSTED:
+        from episcaf_service import cloud
+        return cloud.cancel(name, rid)
+    with database() as db:
+        row = owned(db, rid, name)
+        if row["stage"] not in ("completed", "failed", "canceled"):
+            now = time.time()
+            db.execute("UPDATE runs SET stage='canceled',updated=?,completed=?,reason=? WHERE id=?",
+                       (now, now, "Canceled by the requester.", rid))
+        return dict(owned(db, rid, name))
+
+
 @router.get("/runs")
 def runs(name=Depends(owner)):
     if mode() in HOSTED:

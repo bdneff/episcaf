@@ -52,8 +52,9 @@ OWNER_RE = re.compile(r"[a-zA-Z0-9_-]{1,48}")
 JOB_RE = re.compile(r"[0-9]+")
 
 # Slurm states that mean the job is finished and failed (no usable result).
-SLURM_FAILED = {"FAILED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "CANCELLED",
-                "BOOT_FAIL", "DEADLINE", "PREEMPTED", "REVOKED", "SPECIAL_EXIT"}
+SLURM_FAILED = {"FAILED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL",
+                "BOOT_FAIL", "DEADLINE", "PREEMPTED", "SPECIAL_EXIT"}
+SLURM_CANCELLED = {"CANCELLED", "REVOKED"}      # user/admin cancellation -> a 'canceled' terminal, not a failure
 SLURM_PENDING = {"PENDING", "CONFIGURING", "RESV_DEL_HOLD", "REQUEUE_HOLD",
                  "REQUEUED", "RESIZING", "SUSPENDED"}
 SLURM_RUNNING = {"RUNNING", "COMPLETING", "STAGE_OUT", "SIGNALING"}
@@ -197,6 +198,8 @@ def slurm_state(job):
         return "done", state
     if state in SLURM_FAILED:
         return "failed", state
+    if state in SLURM_CANCELLED:
+        return "canceled", state
     if state in SLURM_RUNNING:
         return "running", state
     if state in SLURM_PENDING:
@@ -272,6 +275,17 @@ def poll(owner, rid):
     job = status.get("job_id")
     run_dir = INBOX / rid
 
+    # Cancellation requested from the web (marker sits next to the handoff bundle): stop the Slurm job
+    # if one exists and mark the run canceled. Checked first so a cancel before a job id exists still
+    # takes effect (instead of resubmitting below).
+    if gs_read_json(f"gs://{REQUEST_BUCKET}/inbox/{owner}/{rid}/cancel.json") and not (run_dir / "terminal.json").exists():
+        if not DRY_RUN:
+            if job:
+                subprocess.run(["scancel", str(job)], check=False)
+            mark_canceled(rid, job, "Canceled by the requester.")
+        log(f"run {rid} canceled by requester (Slurm job {job or '-'})")
+        return
+
     # A crashed or lost submit (claimed, no job id): the compute job refuses a duplicate run id, so a
     # resubmit is safe. Retry it.
     if not job:
@@ -295,6 +309,11 @@ def poll(owner, rid):
             return
         mark_failed(rid, job, f"The Slurm job ended in state {raw}.")
         log(f"run {rid} failed (Slurm {raw})")
+        return
+    if phase == "canceled":                                 # manual scancel on the cluster, no web marker
+        if not DRY_RUN:
+            mark_canceled(rid, job, f"The Slurm job was canceled ({raw}).")
+        log(f"run {rid} canceled (Slurm {raw})")
         return
     if phase == "done":
         # Slurm says COMPLETED but no terminal.json landed. Allow a grace window for shared-home
@@ -346,6 +365,20 @@ def mark_failed(rid, job, reason):
     existing = gs_read_json(results + "/terminal.json")
     if existing:
         if existing.get("stage") == "failed" and str(existing.get("job_id")) == str(job):
+            return
+        log(f"run {rid} already has a terminal result; leaving it")
+        return
+    gs_write_json(results + "/terminal.json", terminal, once=True)
+
+
+def mark_canceled(rid, job, reason):
+    results = f"gs://{RESULT_BUCKET}/{rid}"
+    now = time.time()
+    terminal = {"id": rid, "stage": "canceled", "job_id": job, "updated": now,
+                "completed": now, "reason": reason}
+    existing = gs_read_json(results + "/terminal.json")
+    if existing:
+        if existing.get("stage") == "canceled" and str(existing.get("job_id")) == str(job):
             return
         log(f"run {rid} already has a terminal result; leaving it")
         return

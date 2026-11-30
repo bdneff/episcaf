@@ -94,6 +94,13 @@ epitope regions + `workflow=rfd4-scaffold-v1`) → data-mover worker (`gcloud/pi
 fetches, `sbatch`es `handoff_rfd4.sbatch` on gpu-a100 → `handoff_rfd4_job.py` runs `campaign` →
 writes `retained.csv`/`designs.zip`/`terminal.json` → worker publishes to the result bucket → My runs.
 
+**Cancel a run:** results.html shows a **Cancel run** button on an in-flight Gemini run →
+`POST /pilot/runs/{rid}/cancel` → `cloud.cancel` drops a `cancel.json` marker in the request bucket
+(`inbox/<owner>/<rid>/`, the only bucket the web account can write). The data-mover worker reads it,
+runs `scancel`, and writes a **`canceled`** terminal. A **manual `scancel` on Gemini** reaches the same
+state: the worker maps the `CANCELLED`/`REVOKED` Slurm states to `canceled` (no longer lumped into
+`failed`). results.html renders a `canceled` status pill; the optimistic in-between stage is `canceling`.
+
 **Multi-candidate fan-out (candidate-regions page):** picking several candidates submits **one job per
 candidate** — `growpatch_tool.html` POSTs a separate `/pilot/reviews` + `/pilot/runs` for each region
 (single-region each, same `num_scaffolds`), so N candidates × M scaffolds = N independent runs in My

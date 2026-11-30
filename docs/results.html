@@ -90,6 +90,7 @@ label.ck[hidden]{display:none}
     <p id="request-regions"></p>
     <a id="request-download" download>Download submitted request (ZIP)</a>
   </div>
+  <button id="cancelrun" class="btn-secondary" hidden>Cancel run</button>
   <a id="models" hidden>Download designs and scores (ZIP)</a>
   <a id="original" hidden>Download simulated CSV</a>
   <div class="bar">
@@ -373,7 +374,7 @@ function showHistory(runs){
     if(run.id===selectedRun)row.setAttribute("aria-current","true");
     row.insertCell().textContent=run.filename+" · chain "+run.chain;
     const status=row.insertCell();
-    const stageClass=s=>s==="completed"?"ok":(s==="failed"||s==="submit error")?"bad":s==="running"?"go":"wait";
+    const stageClass=s=>s==="completed"?"ok":(s==="failed"||s==="submit error"||s==="canceled")?"bad":s==="running"?"go":"wait";
     const pill=document.createElement("span"); pill.className="pill "+stageClass(run.stage); pill.textContent=run.stage;
     status.append(pill);
     if(run.job_id && run.backend && run.backend!=="simulated")status.append(document.createElement("br"),(run.backend==="cloud-lysozyme"?"Google Batch job ":"Slurm job ")+run.job_id);
@@ -410,6 +411,8 @@ async function showRuns(runs){
     $("request-regions").textContent="Selected regions: "+run.regions.join(" | ");
     $("request-download").href="/pilot/runs/"+encodeURIComponent(run.id)+"/request.zip";
   }
+  const _terminal=["completed","failed","canceled"].includes(run.stage);
+  $("cancelrun").hidden=!(run.backend==="manual-gemini" && !_terminal && run.stage!=="canceling" && run.stage!=="review");
   if(privateLoaded)return;
   if(run.stage!=="completed"){
     showMetricControls({filters:false,ranking:false});
@@ -472,6 +475,16 @@ initRuns();
 $("passonly").onchange=render;
 $("rankby").onchange=()=>{const v=$("rankby").value;
   if(v==="__pc"){pcMode=true;} else {pcMode=false; sortCol=v; sortDir=-1;} render();};
+$("cancelrun").onclick=async()=>{
+  if(!selectedRun)return;
+  const b=$("cancelrun"); b.disabled=true;
+  try{
+    const s=await (await pilotRequest("runs/"+encodeURIComponent(selectedRun)+"/cancel",{method:"POST"})).json();
+    $("origin").textContent=(s&&s.reason)||"Cancellation requested; stopping the cluster job.";
+    b.hidden=true;
+  }catch(e){ $("origin").textContent=e.message; }
+  finally{ b.disabled=false; }
+};
 $("dl").onclick=()=>{
   const rs=shown();
   const csv=[COLS.join(",")].concat(rs.map(r=>COLS.map(c=>{
