@@ -450,11 +450,7 @@ function buildList(){
       (ranked?`<span class="rank">${rank+1}.</span>`:"")+
       `<span class="ep">${esc(p.epitope)}</span>`+discoBadge(p)+
       `<span class="rowmeta">candidate ${Number(p.i)} &middot; ${Number(p.n_res)} residues &middot; ${segText(p.n_isl)}</span>`;
-    row.querySelector(".pick").onclick=e=>{e.stopPropagation();
-      if(e.target.checked && cloudPilot && !batchDemo){
-        state.picked.clear();
-        for(const input of el.querySelectorAll(".pick")) input.checked=input===e.target;
-      }
+    row.querySelector(".pick").onclick=e=>{e.stopPropagation();   // multi-select: each checked candidate fans out to its own job
       if(e.target.checked) state.picked.add(p.i); else state.picked.delete(p.i); updateStageSel();};
     row.onclick=()=>select(p.i);
     row.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();select(p.i);}};
