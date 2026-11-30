@@ -987,7 +987,7 @@ function updatePilot(){
   sec.hidden=!pilotConnected;
   const ready=epitopeReady();
   document.getElementById("gemini").hidden=!(signedIn && ready);
-  document.getElementById("nscafwrap").hidden=!(signedIn && ready);
+  document.getElementById("nscafwrap").hidden=!signedIn;   // show the count knob once signed in (like growpatch), not only when the epitope is ready
   document.getElementById("myruns").hidden=!signedIn;
   const msg=document.getElementById("pilotmsg");
   if(msg) msg.textContent = !pilotConnected ? "" : !signedIn ? ""
