@@ -48,6 +48,10 @@ button:hover{background:#21568f} button:disabled{background:#9bb6e6;border-color
 .disco.none{background:#f2f2f2;color:#888;border-color:#ddd}
 .viewwrap{flex:2;min-width:300px}
 #viewer{width:100%;height:480px;border:1px solid #ccc;background:#fff;position:relative}
+.panpad{position:absolute;top:8px;left:8px;z-index:3;display:grid;grid-template-columns:repeat(3,22px);grid-template-rows:repeat(3,22px);gap:2px}
+.panpad button{border:1px solid #d5deea;background:rgba(255,255,255,.9);border-radius:4px;cursor:pointer;font-size:10px;line-height:1;color:#3b6ea5;padding:0;display:flex;align-items:center;justify-content:center}
+.panpad button:hover{background:#eef3f9;color:#1b4a86}.panpad button:focus-visible{outline:2px solid #296DC0;outline-offset:1px}
+.panpad .u{grid-area:1/2}.panpad .l{grid-area:2/1}.panpad .r{grid-area:2/3}.panpad .d{grid-area:3/2}
 .sel{font-size:12.5px;color:#444;margin:8px 0;min-height:1.4em}
 .sel b{color:var(--ink)}
 .sel .two{display:grid;gap:3px}
@@ -524,6 +528,7 @@ function loadStructure(){
   if(typeof $3Dmol==="undefined" || !webglOK()){ viewerFail("The interactive 3D viewer is unavailable in this browser."); return; }
   try{
     if(!viewer || $("viewer").querySelector("p")){ $("viewer").innerHTML=""; viewer=$3Dmol.createViewer("viewer",{backgroundColor:"white"}); }
+    addPanPad(document.getElementById("viewer"), ()=>viewerDead?null:viewer);   // 4-way translate pad
     viewer.clear();
     const model=viewer.addModel(state.pdbText, fileFmt());
     const atoms=model.selectedAtoms({});
@@ -547,6 +552,18 @@ function paint3d(){
       viewer.setStyle(Object.assign({},sel,{not:{atom:["N","C","O"]}}),{cartoon:{color:RED,thickness:1.0,arrows:true},stick:{color:RED,radius:0.18}});}
     viewer.render();
   }catch(e){ console.warn("paint3d:",e); viewerFail("Could not load the structure."); }
+}
+// A 4-way translate pad overlaid top-left of the 3Dmol viewer (same control as the per-design viewer).
+function addPanPad(box, getV){
+  if(!box || box.querySelector(".panpad")) return;
+  const pad=document.createElement("div"); pad.className="panpad"; pad.setAttribute("aria-label","pan view");
+  [["u",0,-1,"▲","up"],["l",-1,0,"◀","left"],["r",1,0,"▶","right"],["d",0,1,"▼","down"]].forEach(a=>{
+    const b=document.createElement("button"); b.type="button"; b.className=a[0];
+    b.title="Pan "+a[4]; b.setAttribute("aria-label","Pan "+a[4]); b.textContent=a[3];
+    b.onclick=()=>{ const v=getV(); if(v){ try{ v.translate(a[1]*30, a[2]*30, 120); }catch(e){} } };
+    pad.appendChild(b);
+  });
+  box.appendChild(pad);
 }
 function fitStructure(){ if(viewer&&!viewerDead&&state.pdbText){try{viewer.resize();viewer.zoomTo(chainSelection());viewer.render();}catch(e){}} }
 function resetView(){ if(viewer&&!viewerDead&&state.pdbText){paint3d();fitStructure();} }
