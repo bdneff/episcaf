@@ -94,6 +94,13 @@ epitope regions + `workflow=rfd4-scaffold-v1`) → data-mover worker (`gcloud/pi
 fetches, `sbatch`es `handoff_rfd4.sbatch` on gpu-a100 → `handoff_rfd4_job.py` runs `campaign` →
 writes `retained.csv`/`designs.zip`/`terminal.json` → worker publishes to the result bucket → My runs.
 
+**Multi-candidate fan-out (candidate-regions page):** picking several candidates submits **one job per
+candidate** — `growpatch_tool.html` POSTs a separate `/pilot/reviews` + `/pilot/runs` for each region
+(single-region each, same `num_scaffolds`), so N candidates × M scaffolds = N independent runs in My
+runs. Each job scaffolds one region (regions are not co-scaffolded into one design). The **scaffold
+budget** (over-generate → backbone pre-filter → fold exactly N) applies per job; with an antibody the
+backbone pre-filter counts real Fab clashes, otherwise it uses the AOMclash accessibility term.
+
 **Scaffold-count budget (the user knob):** the submit UI asks for **N scaffolds** (`num_replicates` in
 the request manifest; default **32**, UI cap **128**). N is the number carried into the
 structure-prediction step — AF2, ~95% of run cost — *not* the number of RFD4 designs made. RFD4

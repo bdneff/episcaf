@@ -141,7 +141,9 @@ the viewer's epitope RMSD matches the scored value.
 scaffold-count knob; 4$\times$ folding; compact input; antibody auto-detection; AOMclash accessibility;
 the per-design viewer; step-aware run status; composite-ranked results with downloads.
 
-\textbf{Current limits:} one epitope region per submission (multi-region fan-out not yet wired);
+\textbf{Current limits:} each run scaffolds one epitope region (one job = one epitope); the
+candidate-regions page fans out several picked candidates as \emph{separate} jobs, so a single
+backbone still presents one region --- regions are not co-scaffolded into one design.
 \textbf{single-pass only} --- no seeded partial-diffusion child rounds yet (the round decision logic is
 in place; the child generation is the piece that's left).
 

@@ -672,47 +672,69 @@ async function prepareReview(){
   $("stage").disabled=true;
   try{
     const regions=state.D.patches.filter(p=>state.picked.has(p.i)).map(p=>p.epitope);
-    const payload={filename:$("file").files[0].name,chain:state.D.chain,regions};
-    if(privatePilot){payload.structure=state.pdbText;payload.route=antibodyRoute?"antibody":"growpatch";
-      payload.num_scaffolds=Math.max(1,Math.min(128,parseInt($("nscaf").value,10)||32));}
-    const options={method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)};
-    const res=privatePilot ? await pilotRequest("reviews",options) : await fetch(api("/prepare"),options);
-    if(!res.ok){
-      const error=await res.json().catch(()=>({}));
-      throw new Error(error.error || error.detail || "Could not prepare the selected regions.");
-    }
-    const plan=await res.json();
-    if(current!==revision)return;
-    reviewed=plan.id;
-    exportPlan(plan);
-    $("reviewtext").textContent=plan.filename+" · chain "+plan.chain+" · selected regions: "+
-      plan.regions.join(" | ")+". Backbone trials per candidate: "+plan.trials_per_candidate+
-      ". Total: "+plan.total+" backbone attempts across all contig variants. One round, no partial diffusion."+
-      (privatePilot?"":" Staging mode. Download your prepared inputs below.");
-    if(plan.backend==="cloud-lysozyme"){
-      $("reviewtext").append(" Google Batch runs RFdiffusion3 and returns all generated backbone coordinates in My runs.");
-      $("launch").textContent="Start cloud run";
-    }else if(plan.backend==="manual-gemini"){
-      $("reviewtext").append(" Brandon will review this request and submit it on Gemini. The filter retains up to 8 backbones with the lowest raw occupancy scores.");
-      $("launch").textContent="Request a Gemini run";
-    }else if(plan.backend==="gemini-lysozyme"){
-      $("reviewtext").append(" Gemini will design and score "+plan.sequence_predictions+" sequences from these backbones.");
-      $("launch").textContent="Start Gemini run";
-    }else if(["gemini-reviewed","cloud-reviewed","manual-review"].includes(plan.backend)){
-      $("reviewtext").append(" Submitting saves the structure and selected regions for the lab to review. A GPU job starts only if the lab approves and schedules it.");
-      $("launch").textContent="Request lab review";
+    if(!regions.length)throw new Error("Select at least one candidate region.");
+    if(privatePilot){
+      // Gemini pilot: fan out one job per candidate. Each is an independent single-region run with its
+      // own scaffold budget, so N candidates x M scaffolds submit as N separate runs in My runs.
+      const nscaf=Math.max(1,Math.min(128,parseInt($("nscaf").value,10)||32));
+      const ids=[];
+      for(const region of regions){
+        const body=JSON.stringify({filename:$("file").files[0].name,chain:state.D.chain,regions:[region],
+          structure:state.pdbText,route:antibodyRoute?"antibody":"growpatch",num_scaffolds:nscaf});
+        const res=await pilotRequest("reviews",{method:"POST",headers:{"Content-Type":"application/json"},body});
+        if(!res.ok){const e=await res.json().catch(()=>({}));throw new Error(e.error||e.detail||"Could not prepare a region.");}
+        const plan=await res.json();
+        if(current!==revision)return;
+        ids.push(plan.id);
+      }
+      reviewed=ids; clearExports();
+      const n=ids.length;
+      $("reviewtext").textContent=$("file").files[0].name+" · chain "+state.D.chain+" · "+n+" job"+(n===1?"":"s")+
+        " (one per candidate) × "+nscaf+" scaffold"+(nscaf===1?"":"s")+" = "+(n*nscaf)+" designs total. Regions: "+
+        regions.join(" | ")+". One round, no partial diffusion. "+
+        (n===1?"Appears as one run in My runs.":"Each candidate appears as its own run in My runs.");
+      $("launch").textContent=n===1?"Launch on Gemini":("Launch "+n+" Gemini runs");
+    }else{
+      // Staging / cloud-demo: one merged prepare; download the inputs (launch is hidden in this mode).
+      const options={method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({filename:$("file").files[0].name,chain:state.D.chain,regions})};
+      const res=await fetch(api("/prepare"),options);
+      if(!res.ok){
+        const error=await res.json().catch(()=>({}));
+        throw new Error(error.error || error.detail || "Could not prepare the selected regions.");
+      }
+      const plan=await res.json();
+      if(current!==revision)return;
+      reviewed=plan.id;
+      exportPlan(plan);
+      $("reviewtext").textContent=plan.filename+" · chain "+plan.chain+" · selected regions: "+
+        plan.regions.join(" | ")+". Backbone trials per candidate: "+plan.trials_per_candidate+
+        ". Total: "+plan.total+" backbone attempts across all contig variants. One round, no partial diffusion."+
+        " Staging mode. Download your prepared inputs below.";
+      if(plan.backend==="cloud-lysozyme"){
+        $("reviewtext").append(" Google Batch runs RFdiffusion3 and returns all generated backbone coordinates in My runs.");
+        $("launch").textContent="Start cloud run";
+      }else if(plan.backend==="gemini-lysozyme"){
+        $("reviewtext").append(" Gemini will design and score "+plan.sequence_predictions+" sequences from these backbones.");
+        $("launch").textContent="Start Gemini run";
+      }else if(["gemini-reviewed","cloud-reviewed","manual-review"].includes(plan.backend)){
+        $("reviewtext").append(" Submitting saves the structure and selected regions for the lab to review. A GPU job starts only if the lab approves and schedules it.");
+        $("launch").textContent="Request lab review";
+      }
     }
     $("launch").disabled=false; $("review").hidden=false;
   }catch(e){if(current===revision)$("stagemsg").textContent=e.message;}
   finally{$("stage").disabled=!state.picked.size;}
 }
 $("launch").onclick=async()=>{
-  if(!reviewed)return;
-  const id=reviewed;
+  const ids=Array.isArray(reviewed)?reviewed:(reviewed?[reviewed]:[]);
+  if(!ids.length)return;
   $("launch").disabled=true;
   try{
-    const run=await (await pilotRequest("runs/"+id,{method:"POST"})).json();
-    location.assign("results.html?run="+encodeURIComponent(run.id)+"#result-title");
+    const runs=[];
+    for(const id of ids){ runs.push(await (await pilotRequest("runs/"+id,{method:"POST"})).json()); }
+    if(runs.length===1) location.assign("results.html?run="+encodeURIComponent(runs[0].id)+"#result-title");
+    else location.assign("results.html#myruns");   // several jobs launched -> show the run list
   }catch(e){$("stagemsg").textContent=e.message;$("launch").disabled=false;}
 };
 
