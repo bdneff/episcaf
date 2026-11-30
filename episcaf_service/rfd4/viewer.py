@@ -175,7 +175,15 @@ def align_design(native, design, epitope, antibody_chains=None):
         dirn = dirn / (np.linalg.norm(dirn) or 1.0)
         aom_center = (epi_c + dirn * 12.0).tolist()
     else:
-        aom_center = epi_c.tolist()
+        # No antibody: place the occupancy volume on the solvent-exposed face (where a binder would
+        # dock), i.e. outward from the design body through the epitope -- not centered on the epitope
+        # (which would engulf the scaffold). Same 12 A offset as the antibody case.
+        scaff_ca = np.array([[a["x"], a["y"], a["z"]] for a in design if a["name"] == "CA"], float)
+        body = scaff_ca.mean(0) if len(scaff_ca) else epi_c
+        dirn = epi_c - body
+        norm = float(np.linalg.norm(dirn))
+        dirn = dirn / norm if norm > 1e-3 else np.array([0.0, 0.0, 1.0])
+        aom_center = (epi_c + dirn * 12.0).tolist()
 
     cfg = dict(scaffoldChain=SCAFFOLD_CHAIN, antigenChains=antigen_chains, antibodyChains=ab_chains,
                epitopeScaffold=sorted(epi_design), epitopeScaffoldOrdered=list(epi_design),

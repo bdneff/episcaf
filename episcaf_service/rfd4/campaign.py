@@ -149,6 +149,9 @@ def write_results(out_dir: Path, results: list[DesignResult]):
         for extra in ("timings.json", "campaign.json"):   # ship the benchmark breakdown in the bundle
             if (out_dir / extra).is_file():
                 z.write(out_dir / extra, extra)
+        nat = out_dir / "viewer" / "native.pdb"            # shared native overlay (antigen [+antibody])
+        if nat.is_file():                                  # one per run; the viewer reads it for every design
+            z.write(nat, "viewer/native.pdb")
         for r in ranked:
             if r.model_pdb and Path(r.model_pdb).is_file():
                 z.write(r.model_pdb, f"designs/{r.design_id}.pdb")

@@ -105,6 +105,9 @@
   }
   function tog(id,key){ var b=els.dock.querySelector("#"+id); if(b) b.onclick=function(){
     S[key]=!S[key]; b.setAttribute("aria-pressed",String(S[key])); paint(); }; }
+  // Set a layer pill's pressed state and whether it applies to this design's case (antibody vs not).
+  function setPill(id,pressed,visible){ var b=els.dock.querySelector("#"+id); if(!b) return;
+    b.hidden=!visible; b.setAttribute("aria-pressed",String(!!pressed)); }
   function webgl(){ try{var c=document.createElement("canvas");
     return !!(window.WebGLRenderingContext&&(c.getContext("webgl")||c.getContext("experimental-webgl")));}catch(e){return false;} }
   function nativeByChain(){ var m={}; (CFG.epitopeNative||[]).forEach(function(p){ (m[p[0]]=m[p[0]]||[]).push(p[1]); }); return m; }
@@ -149,6 +152,13 @@
     if(typeof $3Dmol==="undefined"){ return; }
     if(!built) build();
     CFG=o.cfg||{};
+    // Two protocols. Antibody present: show the Fab + steric clashes, hide the AOM mesh (we have a real
+    // partner). No antibody: show the AOM occupancy mesh by default, hide the Fab/clash layers.
+    var hasAb=!!(CFG.antibodyChains&&CFG.antibodyChains.length);
+    var hasAom=!!CFG.aomCenter&&!hasAb;
+    S.scaffold=true; S.native=true; S.epi=true; S.ab=hasAb; S.clash=hasAb; S.aom=hasAom;
+    setPill("dv-t-scaffold",true,true); setPill("dv-t-native",true,true); setPill("dv-t-epi",true,true);
+    setPill("dv-t-ab",hasAb,hasAb); setPill("dv-t-clash",hasAb,hasAb); setPill("dv-t-aom",hasAom,hasAom);
     var m=o.metrics||{};
     els.title.textContent=o.title||"Design";
     els.epi.textContent=num(m.epitope_rmsd,2)+(m.epitope_rmsd!=null?" Å":"");
@@ -158,7 +168,8 @@
     els.comp.textContent=num(m.composite,2);
     var cl=(CFG.clash||[]).length;
     els.foot.textContent=(CFG.epitopeRMSD!=null?"Epitope aligns at "+(+CFG.epitopeRMSD).toFixed(2)+" Å. ":"")+
-      (CFG.antibodyChains&&CFG.antibodyChains.length?cl+" scaffold residue"+(cl===1?"":"s")+" overlap the antibody.":"No antibody in this structure.");
+      (hasAb?cl+" scaffold residue"+(cl===1?"":"s")+" overlap the antibody."
+            :"No bound antibody; the mesh marks the modeled antibody-occupancy volume (AOMclash).");
     els.dock.classList.add("open"); document.documentElement.classList.add("dv-open");
     if(!viewer){
       if(!webgl()){ els.fallback.style.display="block"; return; }
