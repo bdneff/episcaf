@@ -215,25 +215,80 @@ def _ranges(chain, nums):
     return ";".join(out)
 
 
+_ANTIBODY_CHAIN_NAMES = {"H", "L"}          # conventional heavy / light chain ids
+_FAB_MIN_AA, _FAB_MAX_AA = 95, 245          # a Fab chain: VH/VL-only (~110) to VH+CH1 / VL+CL (~230)
+
+
+def _anarci_antibody_chains(seqs, min_len=70):
+    """Antibody chains identified by ANARCI (via the `abnumber` wrapper), when it is installed. Returns
+    the set of chain ids whose sequence numbers as an antibody V-domain, or None when abnumber/ANARCI
+    is unavailable (so the caller falls back to the name/size heuristic). ANARCI is the standard OPIG
+    tool for this; it is sequence-based, so it does not depend on chain naming."""
+    try:
+        from abnumber import Chain as _AbChain
+    except Exception:
+        return None
+    ab = set()
+    for cid, seq in seqs.items():
+        if len(seq) < min_len:
+            continue
+        try:
+            _AbChain(seq, scheme="imgt")        # raises unless seq numbers as an antibody V-domain
+            ab.add(cid)
+        except Exception:
+            pass
+    return ab
+
+
+def antibody_chain_set(sizes, contacts, min_pairs=10):
+    """Heuristic antibody-chain guess from chain sizes + a pairwise heavy-atom contact map, used when
+    ANARCI is unavailable. `sizes`: {chain: n_res}; `contacts`: {frozenset({a,b}): n_contact_pairs}.
+    Primary signal: the conventional H/L heavy/light chain names. If none are named that way, look for
+    an antibody as a mutually-contacting pair of similar, Fab-sized chains that are not the largest
+    chain (taken to be the antigen). Pure/testable; no structure parsing."""
+    named = {c for c in sizes if c.upper() in _ANTIBODY_CHAIN_NAMES}
+    if named or not sizes:
+        return named
+    biggest = max(sizes, key=sizes.get)
+    ab = set()
+    for pair, n in contacts.items():
+        a, b = tuple(pair)
+        if (n >= min_pairs and biggest not in (a, b)
+                and _FAB_MIN_AA <= sizes[a] <= _FAB_MAX_AA and _FAB_MIN_AA <= sizes[b] <= _FAB_MAX_AA
+                and abs(sizes[a] - sizes[b]) <= 60):
+            ab |= {a, b}
+    return ab
+
+
+def _pick_antigen(sizes, antibody):
+    """Largest chain not flagged as antibody; fall back to the largest chain overall."""
+    candidates = {c: n for c, n in sizes.items() if c not in antibody} or sizes
+    return max(candidates, key=candidates.get)
+
+
 def detect_complex(cif_path, antigen_chain=None, contact=4.0, min_pairs=10):
     """Guess whether the structure is an antibody(partner)-antigen complex or a lone antigen.
 
-    Reads every protein chain; the antigen chain is the one given, else the largest. Any OTHER chain
-    making >= `min_pairs` heavy-atom contacts (within `contact` A) with the antigen is a bound partner
-    (an antibody, in the episcaf setting). If partners exist the epitope is already defined -- the
-    antigen residues within `contact` of a partner -- and growPatch is unnecessary.
+    Reads every protein chain. The antigen is the one given, else the largest chain that is NOT an
+    antibody -- antibody chains are identified by ANARCI (via `abnumber`) when installed, otherwise by
+    a name/size heuristic (`antibody_chain_set`). This matters because a Fab (heavy+light, ~215 aa each)
+    is usually bigger than its antigen, so a plain "largest chain" would pick a Fab chain (e.g. for 3HFM
+    it picked H over the 129-aa lysozyme). Any OTHER chain making >= `min_pairs` heavy-atom contacts
+    (within `contact` A) with the antigen is a bound partner; if partners exist the epitope is the
+    antigen residues within `contact` of a partner, and growPatch is unnecessary.
 
-    This is a transparent heuristic ("is there a bound partner?"), not true antibody recognition; the
-    tool shows it as a guess the user can override. Returns:
+    The antibody guess can be overridden by passing `antigen_chain`. Returns:
       {chains:[{id,n}], antigen_chain, is_complex, partner_chains, epitope, n_epitope}
     """
     import numpy as np
     from scipy.spatial import cKDTree
 
+    from Bio.SeqUtils import seq1
+
     model = next(iter(_parse_structure(cif_path)))
-    heavy, res_atoms, sizes = {}, {}, {}
+    heavy, res_atoms, sizes, seqs = {}, {}, {}, {}
     for ch in model:
-        ra, hv = [], []
+        ra, hv, aa = [], [], []
         for r in ch:
             if r.id[0] != " ":
                 continue
@@ -243,18 +298,32 @@ def detect_complex(cif_path, antigen_chain=None, contact=4.0, min_pairs=10):
             arr = np.array(coords, dtype=float)
             ra.append((r.id[1], arr))
             hv.append(arr)
+            aa.append(seq1(r.resname, undef_code="X"))
         if ra:
             res_atoms[ch.id], heavy[ch.id], sizes[ch.id] = ra, np.vstack(hv), len(ra)
+            seqs[ch.id] = "".join(aa)
 
     if not sizes:
         return dict(chains=[], antigen_chain=None, is_complex=False, partner_chains=[],
                     epitope="", n_epitope=0)
-    if antigen_chain not in sizes:
-        antigen_chain = max(sizes, key=sizes.get)        # default: the largest chain is the antigen
+    # All-pairs heavy-atom contact counts (used to spot an antibody and to find the epitope).
+    trees = {c: cKDTree(heavy[c]) for c in heavy}
+    cids = list(heavy)
+    contacts = {}
+    for i, a in enumerate(cids):
+        for b in cids[i + 1:]:
+            contacts[frozenset((a, b))] = int(trees[a].count_neighbors(trees[b], contact))
 
-    ag_tree = cKDTree(heavy[antigen_chain])
+    # Antibody chains (ANARCI if installed, else the name/size heuristic) -> keep them out of the
+    # antigen pick. Bound partners + the epitope are still found by contact below.
+    antibody = _anarci_antibody_chains(seqs)
+    if antibody is None:
+        antibody = antibody_chain_set(sizes, contacts, min_pairs)
+    if antigen_chain not in sizes:
+        antigen_chain = _pick_antigen(sizes, antibody)
+
     partners = [c for c in heavy if c != antigen_chain
-                and ag_tree.count_neighbors(cKDTree(heavy[c]), contact) >= min_pairs]
+                and contacts.get(frozenset((antigen_chain, c)), 0) >= min_pairs]
 
     epi = []
     if partners:
