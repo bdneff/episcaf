@@ -985,9 +985,12 @@ function epitopeReady(){
 function updatePilot(){
   const sec=document.getElementById("pilot"); if(!sec) return;
   sec.hidden=!pilotConnected;
+  // On the hosted pilot the real action is Launch on Gemini, so hide the legacy "simulate a run" UI.
+  const form=document.getElementById("form"); if(form) form.hidden=pilotConnected;
+  if(pilotConnected){ const sim=document.getElementById("simulation"); if(sim) sim.hidden=true; }
   const ready=epitopeReady();
   document.getElementById("gemini").hidden=!(signedIn && ready);
-  document.getElementById("nscafwrap").hidden=!signedIn;   // show the count knob once signed in (like growpatch), not only when the epitope is ready
+  document.getElementById("nscafwrap").hidden=!pilotConnected;   // show the scaffold-count knob in the pilot box so it's easy to find (not hidden until sign-in)
   document.getElementById("myruns").hidden=!signedIn;
   const msg=document.getElementById("pilotmsg");
   if(msg) msg.textContent = !pilotConnected ? "" : !signedIn ? ""
