@@ -80,6 +80,15 @@ AF2 model onto the native epitope frame → scaffold PDB + config JSON, with one
 the CSV's), `campaign` (orchestrate single-pass → ranked `final_results.csv` + `designs.zip` +
 `timings.json` + `viewer/`).
 
+**Viewer — two display protocols** (keyed on whether the submitted structure had an antibody, i.e.
+`cfg.antibodyChains` non-empty): **antibody present** → shows native antigen (grey) + Fab (blue) +
+steric clashes; AOM mesh hidden (there's a real partner). **No antibody** (growPatch / lone antigen) →
+shows native antigen (grey) + the **AOM occupancy mesh on by default** (the accessibility surrogate),
+projected ~12 Å off the epitope onto the solvent face (outward from the design body), *not* centered on
+the epitope; Fab/clash layers hidden. `designview.js` sets the layer defaults + which pills are shown
+per case; `viewer.py` places `aomCenter` accordingly. The shared `native.pdb` **is packed into
+`designs.zip`** (campaign zip step) — without it the grey native layer can't render.
+
 **Request lifecycle:** web `POST /pilot/reviews` → `cloud.review` stages a bundle (antigen upload +
 epitope regions + `workflow=rfd4-scaffold-v1`) → data-mover worker (`gcloud/pilot_worker.py`) polls,
 fetches, `sbatch`es `handoff_rfd4.sbatch` on gpu-a100 → `handoff_rfd4_job.py` runs `campaign` →
@@ -108,6 +117,17 @@ per-design independent, so the SLURM-array fan-out (§10) is the high-leverage p
   quota-bound. Setup: `episcaf_service/gcloud/rfd4_setup.md`.
 - Worker: scrontab `worker.scrontab` → `run_worker.sh` → `pilot_worker.py tick` every 5 min;
   `EPISCAF_SBATCH` defaults to `handoff_rfd4.sbatch`.
+
+**Where a run's files land on Gemini** (per 32-hex run id `<rid>`; `$WS = /tgen_labs/altin/alphafold3/workspace/episcaf_v2_bneff`):
+
+| Path | Contents | Written by |
+|---|---|---|
+| `$WS/pilot/rfd4/<rid>/` | **Full durable outputs** (mode `0700`) — the authoritative copy to inspect: `antigen.pdb`, RFD4 raw designs, AF2/ColabFold models, `compact_antigen.pdb` (compact-input runs only), `final_results.csv`, `designs.zip`, **`viewer/`** (`native.pdb` + per-design `<id>.pdb`/`<id>.json`), `campaign.json`, `terminal.json` | compute job on gpu-a100 (`handoff_rfd4_job.execute`, out_dir = this dir) |
+| `~/.episcaf-pilot/inbox/<rid>/` (shared home = `SLURM_SUBMIT_DIR`) | **Thin publish copies** the data-mover worker ships: `request.zip` (input), `progress.json` (live stage), `retained.csv`, `designs.zip`, `terminal.json` | worker stages the input; the compute job copies results back here |
+| `gs://$EPISCAF_RESULT_BUCKET/<rid>/` | What **My runs** serves: `retained.csv`, `designs.zip`, `terminal.json` (uploaded **last** = fully-published marker) | worker `publish()` |
+| `gs://$EPISCAF_REQUEST_BUCKET/inbox/<owner>/<rid>/reference.zip` | the staged request bundle | web `cloud.review` |
+
+Shared (not per-run), under `$WS/`: `weights/huggingface` (`HF_HOME`), `weights/rfd4_compile_cache.blob`, `tools/localcolabfold/…` (ColabFold bin + data). Engine code the job runs: `~/episcaf-advisor`; RFD4 venv: `~/RFD4-Proteina/.venv`. The login node does **not** mount tgen_labs — the full `$WS/pilot/rfd4/<rid>/` tree is reachable from the gpu-a100 compute node (and the data-mover), not from login.
 
 ## 8. Deployment
 
