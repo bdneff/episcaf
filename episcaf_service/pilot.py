@@ -27,7 +27,7 @@ COOKIE = "episcaf_tester"
 SUMMARY = "backend,id,filename,chain,stage,submitted,updated,job_id,estimated_start,completed,reason"
 
 
-HOSTED = {"cloud-lysozyme", "manual-gemini"}
+HOSTED = {"manual-gemini"}
 
 
 def mode():

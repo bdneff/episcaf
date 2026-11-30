@@ -8,7 +8,7 @@ A tick:
   1. **Discovers** pilot runs by listing the request bucket (``inbox/<owner>/<rid>/reference.zip``)
      and the result bucket's per-run markers, and classifies each run NEW / IN-FLIGHT / DONE.
   2. **Submits** each NEW reference run to Slurm: fetches ``reference.zip`` from GCS into
-     ``~/.episcaf-pilot/inbox/<rid>/request.zip`` and ``sbatch``es ``handoff.sbatch`` to ``gpu-a100``.
+     ``~/.episcaf-pilot/inbox/<rid>/request.zip`` and ``sbatch``es ``handoff_rfd4.sbatch`` to ``gpu-a100``.
   3. **Polls** each IN-FLIGHT run with ``sacct``/``squeue`` and keeps a live ``status.json`` in the
      result bucket; on completion it publishes the backbones, on Slurm failure it writes a terminal
      failure. ``terminal.json`` present = done, never resubmit.
@@ -27,7 +27,7 @@ Config (environment, set by ``run_worker.sh``):
   EPISCAF_GCLOUD           gcloud invocation, default ``gcloud`` (run_worker.sh sets the
                            singularity-wrapped form); shlex-split
   EPISCAF_INBOX            local inbox root, default ``~/.episcaf-pilot/inbox``
-  EPISCAF_SBATCH           path to handoff.sbatch, default ``~/episcaf-advisor/episcaf_service/handoff.sbatch``
+  EPISCAF_SBATCH           path to handoff_rfd4.sbatch, default ``~/episcaf-advisor/episcaf_service/handoff_rfd4.sbatch``
   EPISCAF_GRACE_SECONDS    seconds a COMPLETED-but-resultless job is tolerated before it is failed,
                            default 900
 
@@ -160,7 +160,7 @@ def validate_designs(run_dir, rid, job):
 # --- Slurm ---------------------------------------------------------------------------------------
 
 def slurm_submit(rid):
-    """sbatch handoff.sbatch from the run's inbox dir so SLURM_SUBMIT_DIR points at request.zip."""
+    """sbatch handoff_rfd4.sbatch from the run's inbox dir so SLURM_SUBMIT_DIR points at request.zip."""
     run_dir = INBOX / rid
     result = subprocess.run(["sbatch", "--parsable", str(SBATCH)], cwd=str(run_dir),
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)

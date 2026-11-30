@@ -61,7 +61,7 @@ def test_requires_tester_and_enumerates():
 def test_public_enumerate_blocks_anonymous_hosted_ranking():
     # On the hosted demo (local DiscoTope), an anonymous ranked request to the public /enumerate is
     # forced to unranked scanning; the signed-in path at /pilot/enumerate is the only ranked route.
-    with patch.object(pilot, "mode", lambda: "cloud-lysozyme"), \
+    with patch.object(pilot, "mode", lambda: "manual-gemini"), \
             patch.dict(os.environ, {"EPISCAF_DISCOTOPE": "local"}):
         with TestClient(app) as client:
             r = client.post("/enumerate?fmt=pdb&chain=A&disco=1", content=BODY)

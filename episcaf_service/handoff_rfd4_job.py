@@ -1,7 +1,6 @@
 """Execute one staged RFD4-scaffold request inside Brandon's Slurm allocation.
 
-Parallels handoff_job.py (the RFd3 reference path), but runs the RFD4 campaign engine on a general
-antigen + epitope instead of the locked 3HFM reference. Reads request.zip from the worker inbox
+Runs the RFD4 campaign engine on a general antigen + epitope (not a locked reference). Reads request.zip from the worker inbox
 (SLURM_SUBMIT_DIR), runs episcaf_service.rfd4.campaign, and copies the ranked results back as
 retained.csv + designs.zip + terminal.json — the same filenames the data-mover worker publishes.
 

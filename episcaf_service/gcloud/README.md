@@ -1,34 +1,6 @@
 # Cloud Run pilot
 
-Testers sign in to the private Cloud Run site. The operator selects which backend takes new requests when deploying the service. Use Google Batch for the GPU demo or manual Gemini submission for the lab workflow. The public site links to the private pilot.
-
-## Deploy the Google Batch demo
-
-Use the project that owns the existing `episcaf` Cloud Run service in `us-central1`. Check its billing and quotas **before building the GPU image**. A non-billable Free Trial account cannot attach a GPU to a VM or request a quota increase. After activating paid billing, unused eligible credit lasts until the original expiry date. Additional usage can charge the billing account. [Google Cloud trial terms](https://docs.cloud.google.com/free/docs/free-cloud-features#during-free-trial)
-
-The project needs global GPU quota and regional NVIDIA L4 quota, a Batch-compatible default network, and a zone in `us-central1` with G2 capacity. The deployment identity needs permission to enable APIs, create the service accounts and grant the listed roles, build images, and deploy both web revisions. The script checks for a reported zero GPU quota before submitting the large build. [Batch setup](https://docs.cloud.google.com/batch/docs/get-started) · [Batch GPU requirements](https://docs.cloud.google.com/batch/docs/create-run-job-gpus)
-
-Use the existing pilot checkout in Cloud Shell.
-
-```bash
-cd ~/episcaf-manual-pilot
-git pull --ff-only
-gcloud config get-value project
-bash episcaf_service/gcloud/deploy.sh cloud-batch
-```
-
-Open the printed **Pilot** URL. Existing tester tokens work because both modes use the same private buckets. The job starts after a tester signs in, reviews a supported run and confirms submission. Cloud Build builds a small public web image, a private Cloud Run image with CPU DiscoTope, and a GPU worker from the pinned Foundry image with bundled RFdiffusion3 weights. The pilot records the resulting worker image digest in its configuration. The worker account can read the image, report its state, write logs and create result objects. The worker has no access to tester records. [Foundry container documentation](https://github.com/RosettaCommons/foundry#docker-image)
-
-Choose a structure for the first GPU run.
-
-- **Find candidate regions**. Download and upload the linked 3HFM lysozyme, choose chain Y and generate candidates. To rank the candidates with DiscoTope, turn ranking on before generating. On the private Google Batch demo, the CPU model scores the selected chain on Cloud Run. Select the regions you want.
-- **Find antibody contacts**. Download and upload the linked 3HFM complex, choose chain Y and find its contact epitope. The contacts come from the bound antibody.
-
-Review the total of eight backbone attempts per selected region. Open **Results → My runs** to follow the job and download the generated backbones when it completes. For two selected regions, a successful ZIP should contain 16 backbone structures. RFdiffusion3 stops at backbone generation. Other uploads support inspection and private requests for lab review.
-
-Each launch requests one GPU task with a one-hour execution limit and zero automatic task retries. A repeated launch for the same reviewed run reuses its Batch job ID. Separate submissions can each incur charges. Build time, stored images, buckets and compute all contribute to the project bill. To inspect a run, copy its Batch job ID from My runs and use `gcloud batch jobs describe "$JOB_ID" --location=us-central1`.
-
-To switch new requests back to the manual handoff, let active cloud jobs finish, then run `bash episcaf_service/gcloud/deploy.sh manual-gemini` in the same checkout.
+Testers sign in to the private Cloud Run site. The operator deploys the manual Gemini pilot backend (the RFD4 engine runs on the lab's Gemini cluster). The public site links to the private pilot.
 
 ## Deploy the manual Gemini pilot
 
@@ -147,7 +119,7 @@ On Gemini, use the run ID from the notification. Inspect the manifest, then subm
 ```bash
 cd "$HOME/.episcaf-pilot/inbox/$RUN_ID"
 unzip -p request.zip request.json
-sbatch --parsable "$HOME/episcaf-advisor/episcaf_service/handoff.sbatch"
+sbatch --parsable "$HOME/episcaf-advisor/episcaf_service/handoff_rfd4.sbatch"
 ```
 
 If the submission response is lost, check Slurm before submitting again. On your laptop, record the numeric receipt and publish after successful completion:

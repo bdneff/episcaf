@@ -30,7 +30,7 @@ function notifyOperator() {
         if (ref) body.push('To transfer the reference request, run this from your laptop checkout:',
           op + 'fetch ' + owner + ' ' + id,
           'After review, on Gemini:',
-          'cd ~/.episcaf-pilot/inbox/' + id + ' && sbatch --parsable ~/episcaf-advisor/episcaf_service/handoff.sbatch',
+          'cd ~/.episcaf-pilot/inbox/' + id + ' && sbatch --parsable ~/episcaf-advisor/episcaf_service/handoff_rfd4.sbatch',
           'From your laptop, record the numeric job ID:',
           op + 'receipt ' + owner + ' ' + id + ' JOB_ID',
           'When the job finishes: ' + op + 'publish ' + owner + ' ' + id + ' JOB_ID');

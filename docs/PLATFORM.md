@@ -64,8 +64,8 @@ simulate/prepare flow uses `/submit`).
 `cloud.review`), `POST /runs/{rid}` (launch → `cloud.launch`), `GET /runs` (My runs), `GET /runs/{rid}`
 (status), `GET /runs/{rid}/results` (ranked CSV), `GET /runs/{rid}/designs.zip`, `GET /runs/{rid}/request.zip`.
 
-Pilot modes (`EPISCAF_PILOT_MODE`): `manual-gemini` (**the RFD4 pilot** — any antigen+epitope → Gemini),
-`cloud-lysozyme` (Google Batch RFd3 demo), `staging`/`simulated` (local/dev).
+Pilot modes (`EPISCAF_PILOT_MODE`): `manual-gemini` (**the RFD4 pilot** — any antigen+epitope → Gemini);
+`gemini-lysozyme`/`manual-review` (local dev / lab review); `staging`/`simulated` (local/dev).
 
 ## 6. RFD4 engine (`episcaf_service/rfd4/`) — runs on Gemini
 
@@ -157,10 +157,13 @@ Shared (not per-run), under `$WS/`: `weights/huggingface` (`HF_HOME`), `weights/
 **Current:** RFD4-Proteina → AF2 → composite engine (validated on Gemini); both avenues wired to
 click-to-submit; scaffold.html is the antibody page; results.html shows the composite-ranked CSV.
 
-**Deprecated / superseded:** the 3HFM-locked RFd3 reference pilot (`handoff.sbatch`/`handoff_job.py`,
-`cloud_backbones.py` RFd3 path) — replaced by the general RFD4 path; `growpatch_tool.html?route=antibody`
-simplified antibody flow — superseded by scaffold.html for entry links; the public `episcaf` landing
-service (mode=staging, the "Open the private pilot" invite) — retired, so there is one URL. The RFd3→MPNN→AF3 manuscript
+**Removed (2026-11-30):** the Google Batch RFd3 demo backend (`cloud-lysozyme`) and the 3HFM-locked
+RFd3 reference pilot — `cloud_backbones.py`, `reference.py`, `handoff_job.py`/`handoff.sbatch`, the GPU
+`Dockerfile.backbones` + `build.yaml` + the Dockerfile `web-discotope` stage + `discotope_smoke.py`, and
+the `cloud-batch` mode in `deploy.sh` — all deleted. The platform now serves only **manual-gemini**
+(the live RFD4 pilot), plus the local **gemini-lysozyme** dev server and the **manual-review** flow.
+`growpatch_tool.html?route=antibody` is superseded by scaffold.html for entry links; the public
+`episcaf` landing service (mode=staging) is retired, so there is one URL. The RFd3→MPNN→AF3 manuscript
 pipeline (`scripts/`, `episcaf_pipeline/`) is separate research code, not the web platform.
 
 ## 10. Known gaps / TODO

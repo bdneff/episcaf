@@ -33,7 +33,7 @@ export EPISCAF_GCLOUD="singularity exec --cleanenv $SIF gcloud"
 $EPISCAF_GCLOUD auth activate-service-account --key-file="$KEY" --quiet
 
 export EPISCAF_REQUEST_BUCKET EPISCAF_RESULT_BUCKET
-export EPISCAF_SBATCH="${EPISCAF_SBATCH:-$REPO/episcaf_service/handoff.sbatch}"
+export EPISCAF_SBATCH="${EPISCAF_SBATCH:-$REPO/episcaf_service/handoff_rfd4.sbatch}"
 export EPISCAF_INBOX="${EPISCAF_INBOX:-$EPISCAF_HOME/inbox}"
 
 exec python3 "$REPO/episcaf_service/gcloud/pilot_worker.py" tick "$@"

@@ -60,7 +60,7 @@ def main():
                      'tmp=$(mktemp .request.XXXXXX) && cat > "$tmp" && mv "$tmp" request.zip',stdin=source)
             print(f"Gemini inbox: ~/{inbox}/request.zip")
             if args.action == "fetch":
-                print(f"On Gemini: cd ~/{inbox} && sbatch --parsable ~/episcaf-advisor/episcaf_service/handoff.sbatch")
+                print(f"On Gemini: cd ~/{inbox} && sbatch --parsable ~/episcaf-advisor/episcaf_service/handoff_rfd4.sbatch")
             return
         # Check that the operator selected a submitted reference run owned by this tester.
         text_output("gcloud","storage","objects","describe",object_dir+"/reference.zip","--format=value(name)")
