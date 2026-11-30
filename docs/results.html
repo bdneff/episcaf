@@ -78,7 +78,6 @@ label.ck[hidden]{display:none}
     <button id="signout" hidden>Sign out</button>
     <p id="authmsg" role="status"></p>
     <div id="runlist"></div>
-    <a href="growpatch_tool.html">Find candidate regions</a>
   </section>
   <h2 id="result-title">Design results</h2>
   <a id="back-runs" href="#myruns" hidden>My runs</a>
@@ -424,6 +423,9 @@ async function showRuns(runs){
   try{
     const text=await (await pilotRequest(path)).text();
     if(current!==loadVersion)return;
+    // Enable the viewer BEFORE rendering so the first table build gets clickable rows (data-did);
+    // otherwise rows only became clickable after a re-sort re-rendered them.
+    DVIEW.enabled=(run.workflow==="rfd4-scaffold-v1"); DVIEW.rid=run.id; DVIEW.zip=null; DVIEW.native=null;
     if(rawRun){
       loadTable(text,"RFdiffusion3 backbone coordinates are ready. The CSV lists each backbone, its selected epitope and its file in the ZIP.");
     }else if(["cloud-lysozyme","manual-gemini"].includes(run.backend) && !parseCSV(text).length){
@@ -437,7 +439,6 @@ async function showRuns(runs){
     $("models").textContent=rawRun?"Download backbone coordinates (ZIP)":
       ["cloud-lysozyme","manual-gemini"].includes(run.backend)?"Download retained backbones and all filter scores (ZIP)":"Download designs and scores (ZIP)";
     privateLoaded=true;
-    DVIEW.enabled=(run.workflow==="rfd4-scaffold-v1"); DVIEW.rid=run.id; DVIEW.zip=null; DVIEW.native=null;
     if(DVIEW.enabled) $("origin").textContent=($("origin").textContent?$("origin").textContent+" ":"")+"Select a design row to open its 3D structure.";
     $("original").href="/pilot/"+path+"?download=true"; $("original").hidden=false;
   }catch(e){if(current===loadVersion)$("origin").textContent=e.message;}
