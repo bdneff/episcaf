@@ -214,10 +214,11 @@ figure.dgm figcaption{font-size:11.5px;color:#6a7686;margin:7px auto 0;max-width
   <section class="method-chapter" data-section aria-labelledby="generate">
     <h2 id="generate" tabindex="-1">Generate scaffolds</h2>
     <div class="secbody">
-  <p>The pipeline generates backbones around the selected epitope, filters them, designs sequences, and
-  predicts structures. When iterative design is enabled, selected designs from one round are used to
-  generate variants in the next round alongside independently generated backbones. The expensive steps,
-  diffusion and folding, run on the cluster GPU.</p>
+  <p>The engine generates scaffolds around the selected epitope, filters out the ones that would obstruct
+  antibody access, predicts each surviving design, and ranks them. RFD4-Proteina co-designs the backbone
+  and its sequence in a single step, so there is no separate sequence-design stage. When iterative design
+  is enabled (planned), selected designs from one round seed variants in the next, alongside freshly
+  generated scaffolds. The expensive steps, generation and folding, run on the cluster GPU.</p>
 
   <figure class="dgm">
   <svg viewBox="0 0 720 252" role="img" aria-label="Flowchart of the iterative design loop: generate backbones, predict and score, pick winners, re-seed the next round with partial-diffusion children and fresh de-novo backbones, looping until a stop condition sends designs to the ranked output." style="max-width:720px">
@@ -234,10 +235,10 @@ figure.dgm figcaption{font-size:11.5px;color:#6a7686;margin:7px auto 0;max-width
   </g>
   <rect x="540" y="153" width="156" height="58" rx="8" fill="none" stroke="currentColor" stroke-width="1.6"/>
   <g text-anchor="middle" fill="currentColor">
-    <text class="dlbl" x="108" y="64">Generate backbones</text>
-    <text class="dmut" x="108" y="82">epitope held fixed</text>
+    <text class="dlbl" x="108" y="64">Generate scaffolds</text>
+    <text class="dmut" x="108" y="82">RFD4, epitope held fixed</text>
     <text class="dlbl" x="366" y="64">Predict + score</text>
-    <text class="dmut" x="366" y="82">MPNN &#8594; AF3 &#8594; metrics</text>
+    <text class="dmut" x="366" y="82">clash filter &#8594; AF2 &#8594; metrics</text>
     <text class="dlbl" x="618" y="74">Select designs</text>
     <text class="dlbl" x="366" y="174">Generate variants</text>
     <text class="dmut" x="366" y="190">partial-diffusion variants</text>
@@ -264,60 +265,71 @@ figure.dgm figcaption{font-size:11.5px;color:#6a7686;margin:7px auto 0;max-width
   </figure>
 
   <div class="card">
-    <h3>Backbone generation with RFdiffusion3</h3>
-    <p>RFdiffusion3 generates backbone structures around the selected epitope. A contig specification
-    describes the fixed epitope segments and the regions to be generated, so the epitope geometry is
-    preserved while the scaffold is built around it. The default configuration requests eight backbones
-    per contig. Increasing the number of backbones increases the number of candidate structures and the
-    required computation.</p>
-    <p class="io"><b>Input:</b> epitope residues held fixed (a contig spec on the antigen). <b>&rarr; Output:</b> de novo backbone(s) presenting that epitope &mdash; coordinates, no sequence yet.</p>
-    <div class="why"><b>Helix bias:</b> an experimental setting that is not connected to the current
-    generation workflow.</div>
+    <h3>Scaffold generation with RFD4-Proteina</h3>
+    <p>RFD4-Proteina builds a scaffold around the selected epitope and designs its sequence at the same
+    time, in one diffusion-based step &mdash; there is no separate sequence-design stage. The epitope
+    segments are handed to the model with their native backbone geometry and sequence held fixed; the model
+    places them and folds the rest of the protein around them. Every design is a single chain of a fixed
+    total length, currently 103 residues with the epitope included.</p>
+    <p>Generation is cheap next to folding, so the engine over-generates: it produces designs in waves
+    (eight per job) and keeps going until enough clear the clash pre-filter below, up to a cap of 128
+    generated designs per run.</p>
+    <p class="io"><b>Input:</b> the antigen with the epitope segments held fixed. <b>&rarr; Output:</b> single-chain designs presenting that epitope &mdash; backbone and sequence together.</p>
+    <p class="loc">episcaf_service/rfd4/generate.py &middot; campaign.py</p>
   </div>
 
   <div class="card">
-    <h3>Backbone filtering with AOMclash</h3>
-    <p>AOMclash estimates how much a generated backbone could obstruct antibody binding to the epitope
-    (<a href="aomclash.html">how antibody obstruction is estimated</a>; defined below). Backbones are
-    ranked separately for each epitope, and the configured percentage with the lowest obstruction scores
-    continues to sequence design. With a retention setting of 50%, 10 of 20 generated backbones would
-    continue. Filtering reduces the number of candidates processed by ProteinMPNN and AlphaFold&nbsp;3.</p>
-    <p class="io"><b>Input:</b> generated backbones and the reference epitope. <b>&rarr; Output:</b> backbones retained for sequence design.</p>
-    <p class="loc">scripts/aomclash_prefilter.py</p>
+    <h3>Clash pre-filter</h3>
+    <p>Before the expensive folding step, each generated design is checked for scaffold material that would
+    get in an antibody&rsquo;s way at the epitope. The check depends on whether the submitted structure had
+    an antibody:</p>
+    <ul>
+      <li><span class="k">With an antibody</span> (declared or auto-detected) &mdash; count the scaffold
+      residues that clash with the real antibody after aligning the design&rsquo;s epitope onto the native
+      complex (the shadow rule excuses positions shielded by the native antigen). A design with more than
+      three clashing residues is dropped.</li>
+      <li><span class="k">Without an antibody</span> &mdash; the AOMclash accessibility estimate
+      (<a href="aomclash.html">how antibody obstruction is estimated</a>; defined below) stands in, and a
+      design over the AOMclash cutoff is dropped.</li>
+    </ul>
+    <p>The engine over-generates until the requested number of designs (the scaffold-count knob, default
+    32, up to 128) clear this filter, then folds exactly that many. If too few clear within the generation
+    cap, it fills the shortfall with the lowest-clash of the rest, so folding always runs on the requested
+    count. The filter runs on the cheap generation side, so the costly fold only sees designs worth
+    folding.</p>
+    <p class="io"><b>Input:</b> generated designs and the epitope (with the antibody when present). <b>&rarr; Output:</b> the designs carried into structure prediction.</p>
+    <p class="loc">episcaf_service/rfd4/clash.py &middot; campaign.py (select_scaffolds)</p>
   </div>
 
   <div class="card">
-    <h3>Sequence design with ProteinMPNN, then structure prediction with AlphaFold&nbsp;3</h3>
-    <p>ProteinMPNN designs amino-acid sequences for each retained backbone while preserving the specified
-    epitope residue identities. The default configuration requests eight sequences per backbone, and each
-    sequence becomes a separate candidate for structure prediction.</p>
-    <p>AlphaFold&nbsp;3 predicts a structure for each designed sequence. The documented configuration uses
-    single-sequence input (a self-only MSA), templates disabled, and a fixed seed. Predicted structures
-    are used to calculate the structural metrics and rank the designs.</p>
-    <p class="io"><b>ProteinMPNN &mdash; Input:</b> a backbone. <b>&rarr; Output:</b> amino-acid sequence(s) for it.</p>
-    <p class="io"><b>AlphaFold&nbsp;3 &mdash; Input:</b> a designed sequence (with antigen/epitope context). <b>&rarr; Output:</b> predicted structure + confidence/metrics (pLDDT, PAE, RMSD, clash counts).</p>
-    <p class="loc">scripts/stage03_mpnn_*.py &middot; stage04_af3_*</p>
+    <h3>Structure prediction with AlphaFold&nbsp;2 (ColabFold)</h3>
+    <p>RFD4-Proteina already designed each sequence, so the surviving designs go straight to structure
+    prediction &mdash; there is no ProteinMPNN step. AlphaFold&nbsp;2, run through ColabFold, predicts a
+    structure for each design (5 models, 3 recycles, no relax, MSA on, templates off; the top-ranked model
+    is kept). The predicted structures feed the structural metrics and the composite ranking.</p>
+    <p>Folding is about 95% of a run&rsquo;s GPU cost and is independent per design, which is why the
+    scaffold count is the knob that sets a run&rsquo;s size. The prediction backend is a swappable seam:
+    AF2 is used now because the composite is calibrated to it; AF3 or Boltz-2 can drop in later with the
+    composite dials re-validated for that backend.</p>
+    <p class="io"><b>Input:</b> a designed sequence (with the antigen/epitope context). <b>&rarr; Output:</b> predicted structure + confidence/metrics (pLDDT, PAE, RMSD, clash counts).</p>
+    <p class="loc">episcaf_service/rfd4/fold.py</p>
   </div>
 
   <div class="card">
-    <h3>Partial diffusion and allocation between rounds</h3>
-    <p>Partial diffusion generates variants of a selected backbone by adding noise and repeating denoising
-    while preserving the specified epitope constraints. Each round can contain both partial-diffusion
-    variants and independently generated backbones. The controller adjusts their relative allocation using
-    improvements in the best score across consecutive rounds, and the allocation is capped so that
-    independently generated backbones continue to be sampled. Randomizing the order of epitope sequence
-    segments provides additional scaffold configurations.</p>
-    <div class="why"><b>Limitation:</b> repeated refinement can concentrate sampling on a narrow set of
-    similar structures. Retaining independently generated backbones helps maintain structural diversity.</div>
-    <p class="mnote">A run stops at the first of: the target criterion is reached; the score improvement
-    falls below the configured stopping criterion; or the maximum number of rounds is reached.</p>
-    <details><summary>Allocation of partial-diffusion variants</summary>
-      <div class="eq" data-tex="f_{\text{child}}(r)=\min\!\big(f_{\max},\; s_{\text{step}}\cdot \text{streak}(r)\big),\qquad f_{\text{child}}(0)=0"></div>
-      <p class="mnote">with per-streak step <span class="k">s<sub>step</sub></span> = 0.25 and cap
-      <span class="k">f<sub>max</sub></span> = 0.6. <code>streak(r)</code> is the number of consecutive
-      rounds whose best score beat the previous round&rsquo;s.</p>
-    </details>
-    <p class="loc">episcaf_pipeline/ipd.py &middot; ipd_driver.py &middot; scripts/ipd_round.py</p>
+    <h3>Partial diffusion across rounds <span style="font-weight:normal;font-size:12px;color:#8a5a1a">&mdash; planned</span></h3>
+    <p>A planned extension runs the engine in rounds instead of one pass. Partial diffusion takes a design
+    that already scored well, re-noises it part-way (noise 0.3, 0.5, or 0.8) and denoises again with the
+    epitope held fixed, so each round explores near the current best while still generating fresh scaffolds.
+    The seed, stop, and child-selection logic is implemented and tested: a round seeds from the best designs
+    scoring above 0.5 composite and at least 1&nbsp;&Aring; apart, up to five seeds, and a run stops once
+    three designs pass or after five rounds. The round-loop generation itself needs RFD4 partial diffusion
+    on the cluster and is not wired in yet.</p>
+    <div class="why"><b>Why keep sampling fresh scaffolds:</b> refining only the current best can
+    concentrate sampling on one structural family, so each round also generates new scaffolds to keep the
+    search broad.</div>
+    <p class="mnote">The single-pass engine above is what runs today; the rounds add to it without changing
+    it.</p>
+    <p class="loc">episcaf_service/rfd4/rounds.py (decision logic, tested)</p>
   </div>
 
   <!-- ============================================================ -->
@@ -340,11 +352,11 @@ figure.dgm figcaption{font-size:11.5px;color:#6a7686;margin:7px auto 0;max-width
       alignment, in &Aring;. Lower values indicate a closer match.</li>
       <li><span class="k">Overall RMSD</span> &mdash; backbone deviation from the intended (MPNN-designed)
       structure over the configured comparison region, in &Aring;.</li>
-      <li><span class="k">PAE</span> (predicted aligned error) &mdash; AlphaFold&nbsp;3&rsquo;s estimate of
-      the uncertainty in the relative placement of residues, in &Aring;. Lower is more confident.</li>
-      <li><span class="k">Clashes with the reference antibody</span> &mdash; the number of scaffold
-      residues satisfying the geometric overlap criterion after alignment to the reference complex.
-      Available only when an antibody structure is in hand.</li>
+      <li><span class="k">PAE</span> (predicted aligned error) &mdash; the structure-prediction step&rsquo;s
+      estimate of the uncertainty in the relative placement of residues, in &Aring;. Lower is more confident.</li>
+      <li><span class="k">Clashes with the antibody</span> &mdash; the number of scaffold residues
+      overlapping the antibody after alignment to the native complex. Counted when an antibody is present,
+      whether it was declared or auto-detected.</li>
       <li><span class="k">Backbone obstruction (AOMclash)</span> &mdash; a raw occupancy score. Lower scores indicate less scaffold overlap with positions that antibodies often occupy.</li>
     </ul>
     <p>The standard antibody-reference filters require epitope RMSD &le; 1&nbsp;&Aring;, overall RMSD &le;
@@ -365,7 +377,7 @@ figure.dgm figcaption{font-size:11.5px;color:#6a7686;margin:7px auto 0;max-width
     The raw score sums the occupancy values for atoms more than 4&nbsp;&Aring; from any reference-antigen
     atom. Higher scores indicate more scaffold material in regions occupied by antibodies. See the
     <a href="aomclash.html">AOMclash documentation</a> for map construction, calibration, and validation.</p>
-    <p class="io"><b>Input:</b> a design's scaffold atoms, framed on the epitope. <b>&rarr; Output:</b> the raw score <code>s_p1_free</code>; where calibration is applied, a separate output on the AlphaFold&nbsp;3 clashing-residue scale.</p>
+    <p class="io"><b>Input:</b> a design's scaffold atoms, framed on the epitope. <b>&rarr; Output:</b> the raw score <code>s_p1_free</code>; where calibration is applied, a separate output on the structure-prediction step's clashing-residue scale.</p>
     <p class="mnote">AOMclash is a model-based estimate of accessibility, not a measurement on a real
     antibody&ndash;antigen complex. The raw sum is unitless; only the calibrated output is on the
     clash-count scale.</p>
@@ -378,7 +390,7 @@ figure.dgm figcaption{font-size:11.5px;color:#6a7686;margin:7px auto 0;max-width
       <div class="eq" data-tex="P_1(v)=\frac{1}{N}\sum_{c=1}^{N}\mathbb{1}\big[\text{antibody atom of }c\text{ in voxel }v\big]"></div>
       <p class="mnote">The shipped score reads that map at each scaffold atom <span class="k">a</span>, counting only atoms far from the native antigen:</p>
       <div class="eq" data-tex="s\_p1\_free=\sum_{a\,:\,d_{\text{ag}}(a)>4\,\text{\AA}} P_1\big(\text{voxel}(a)\big)"></div>
-      <p class="mnote">A monotone isotonic fit then maps <code>s_p1_free</code> onto the AF3 clashing-residue
+      <p class="mnote">A monotone isotonic fit then maps <code>s_p1_free</code> onto the clashing-residue
       count, so the score reads in clash units while staying one rank-preserving feature.</p>
     </details>
     <p class="loc">episcaf_analysis/aomclash/ &middot; SHIPPED_FEATURE = s_p1_free</p>
@@ -413,27 +425,26 @@ figure.dgm figcaption{font-size:11.5px;color:#6a7686;margin:7px auto 0;max-width
 
   <div class="card">
     <h3>Composite score and design selection</h3>
-    <p>The composite score combines transformed structural metrics using the weights in the selected
-    preset. The preset defines the included metrics, their transformations (a percentile or a saturating
-    sigmoid), and the handling of missing values. The accessibility term is where the two input modes
-    differ:</p>
+    <p>The composite score combines the structural metrics into one number through saturating sigmoids,
+    with the accessibility term the only part that differs between the two input modes:</p>
     <ul>
-      <li><span class="k">With a reference antibody</span> &mdash; accessibility is evaluated using the
-      geometric clash count against that antibody. Preset <code>antibody_softgate</code>.</li>
-      <li><span class="k">Without a reference antibody</span> &mdash; the configured AOMclash estimate
-      supplies the accessibility term. Preset <code>twelvemer</code>.</li>
+      <li><span class="k">With an antibody</span> &mdash; the accessibility term is the clash count against
+      that antibody.</li>
+      <li><span class="k">Without an antibody</span> &mdash; the AOMclash estimate supplies it.</li>
     </ul>
-    <p>Designs are ranked within each epitope group, and the requested number (the top <em>k</em> per
-    epitope) is selected. This selection mode ranks all eligible designs without requiring them to pass
-    the structural filters.</p>
-    <p class="io"><b>Input:</b> per-design structural metrics and a preset. <b>&rarr; Output:</b> designs ranked by the composite score, then the top <em>k</em> per epitope selected. (The binding model is a separate ranker; the composite does not include it.)</p>
+    <p>The live engine (Brandon&rsquo;s design) weights four terms &mdash; accessibility 0.45, epitope RMSD
+    0.25, overall RMSD 0.20, PAE 0.10 &mdash; and adds a bonus once a design clears the pass thresholds
+    (epitope RMSD near the target, overall RMSD, PAE, and no clashes). A submission returns every folded
+    design ranked by this score; a design does not have to pass the filters to appear.</p>
+    <p class="io"><b>Input:</b> per-design structural metrics. <b>&rarr; Output:</b> the folded designs ranked by the composite. (The binding model is a separate ranker; the composite does not include it.)</p>
     <details><summary>Composite-score calculation</summary>
-      <div class="eq" data-tex="\text{composite}=\sum_{m} w_m\, T_m(x_m),\qquad \sum_m w_m = 1"></div>
-      <p class="mnote">T<sub>m</sub> is the per-metric transform (percentile or sigmoid). Weights
-      renormalise over whichever metrics are present, so a missing column rescales the rest rather than
-      breaking the score.</p>
+      <div class="eq" data-tex="\text{composite}=\underbrace{\textstyle\sum_{m} w_m\, s_m(x_m)}_{\text{base}}\; +\; b\cdot\underbrace{\textstyle\prod_m g_m(x_m)}_{\text{pass gate}},\qquad \sum_m w_m = 1"></div>
+      <p class="mnote">Each <span class="k">s<sub>m</sub></span> and <span class="k">g<sub>m</sub></span> is a
+      lower-is-better sigmoid; the gates g<sub>m</sub> are the per-metric pass tests, so a design clearing
+      all of them earns the bonus <span class="k">b</span> (= 2). Weights renormalise over whichever metrics
+      are present.</p>
     </details>
-    <p class="loc">episcaf_analysis/presets.py &middot; score.py &middot; scripts/stage06_select.py</p>
+    <p class="loc">episcaf_service/rfd4/config.py &middot; score.py &middot; campaign.py</p>
   </div>
 
   <!-- ============================================================ -->
@@ -443,25 +454,29 @@ figure.dgm figcaption{font-size:11.5px;color:#6a7686;margin:7px auto 0;max-width
   <section class="method-chapter" data-section aria-labelledby="tool">
     <h2 id="tool" tabindex="-1">Running the tools</h2>
     <div class="secbody">
-  <p>Your browser displays the structure and reads results CSVs. The service shown on the upload page finds candidate regions. The private cloud pilot runs RFdiffusion3 on Google Batch. The Gemini workflow also designs sequences and runs AlphaFold&nbsp;3.</p>
+  <p>Your browser displays the structure and reads results CSVs. A service finds candidate regions on an
+  uploaded antigen. Clicking <b>Launch on Gemini</b> runs the full RFD4 engine &mdash; generation, clash
+  pre-filter, AlphaFold&nbsp;2, and the composite &mdash; on the lab&rsquo;s GPU cluster.</p>
   <div class="card">
     <h3>Where each calculation runs</h3>
     <ul>
-      <li><span class="k">Browser.</span> Displays structures, supports the implemented residue
-      selections, and reads results files. Served as plain HTML, including from GitHub Pages.</li>
-      <li><span class="k">Local service</span> (<code>scripts/growpatch_serve.py</code>). Processes
-      uploaded structures, generates candidate regions, and prepares design specifications on your own
-      machine.</li>
-      <li><span class="k">Cloud pilot.</span> Google Batch generates and filters up to 16 backbones for one lysozyme epitope. Download the retained structures in My runs.</li>
-      <li><span class="k">Cluster service</span> (<code>episcaf_service/</code>, FastAPI). Prepares cluster
-      inputs and provides access to completed results through the configured connection, over a private
-      SSH tunnel.</li>
+      <li><span class="k">Browser.</span> Displays structures, supports the implemented residue selections,
+      and reads results files. The pages are plain HTML, but the viewer and the pilot need the Cloud Run
+      backend; the GitHub Pages copy is a static mirror with no backend.</li>
+      <li><span class="k">Candidate-region service.</span> Processes an uploaded antigen, generates
+      candidate surface regions, and &mdash; when scoring is available &mdash; ranks them by DiscoTope.</li>
+      <li><span class="k">Cloud pilot</span> (one Cloud Run service, UI + <code>/pilot</code> backend).
+      Signs testers in, stages a run, and serves the results. Launch on Gemini runs the RFD4 engine on the
+      cluster for each selected epitope; the composite-ranked designs and their structures download from
+      My&nbsp;runs.</li>
+      <li><span class="k">Gemini cluster.</span> Where RFD4-Proteina and ColabFold actually run, on a GPU
+      node.</li>
     </ul>
-    <div class="why"><b>Gemini staging.</b> Preparing a job writes the input files and
-    submission script to the configured workspace. It does not start RFdiffusion3 or AlphaFold&nbsp;3.
-    The operator completes the staging template and submits the job to Slurm. Setup commands, host details,
-    and the SSH tunnel are in the service setup notes.</div>
-    <p class="loc">episcaf_service/README.md</p>
+    <div class="why"><b>How a run reaches the cluster.</b> A data-mover worker polls the request bucket
+    every few minutes and submits each new run to Slurm automatically &mdash; no laptop bridge and no SSH
+    tunnel. A tester can cancel an in-flight run from the results page. The manual transfer path is a
+    fallback for when the worker is paused.</div>
+    <p class="loc">episcaf_service/ &middot; gcloud/pilot_worker.py &middot; docs/PLATFORM.md</p>
   </div>
 
   <!-- ============================================================ -->
@@ -471,13 +486,14 @@ figure.dgm figcaption{font-size:11.5px;color:#6a7686;margin:7px auto 0;max-width
   <section class="method-chapter" data-section aria-labelledby="repro">
     <h2 id="repro" tabindex="-1">Reproducibility</h2>
     <div class="secbody">
-  <p>Method sections link to their implementation files (the grey paths above). Score transformations and
-  weights are defined in presets (<code>episcaf_analysis/presets.py</code>); the occupancy map has a
-  documented generation procedure (<code>episcaf_analysis/aomclash/aom_map.py</code>); and the model
-  evaluations have associated analysis scripts (<code>scripts/webtool_enrichment.py</code>,
+  <p>Method sections link to their implementation files (the grey paths above). The engine&rsquo;s
+  thresholds and composite weights are dials in one file (<code>episcaf_service/rfd4/config.py</code>); the
+  research pipeline&rsquo;s scorer weights live in <code>episcaf_analysis/presets.py</code>; the occupancy
+  map has a documented generation procedure (<code>episcaf_analysis/aomclash/aom_map.py</code>); and the
+  model evaluations have associated analysis scripts (<code>scripts/webtool_enrichment.py</code>,
   <code>results/feature_model/model_v1_findings.md</code>). The manuscript and project records provide the
-  scientific background and analysis details, and the <a href="pipeline.html">Design workflow</a> page
-  shows what is implemented versus in development.</p>
+  scientific background, and the <a href="pipeline.html">Design workflow</a> page shows what is implemented
+  versus in development.</p>
 
     </div>
   </section>

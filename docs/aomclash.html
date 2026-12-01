@@ -64,7 +64,7 @@ ul.tight li{margin:4px 0}
   <h2>A. Antibody access to the epitope</h2>
   <p>Preserving epitope geometry does not ensure that an antibody can reach the site. Residues elsewhere
   in the scaffold may overlap the antibody&rsquo;s binding region, so a design can present the epitope
-  correctly and still be unreachable. Epitope RMSD and AlphaFold&nbsp;3 confidence describe the fold;
+  correctly and still be unreachable. Epitope RMSD and the prediction confidence describe the fold;
   they do not describe this obstruction. AOMclash scores it.</p>
 
   <h2>B. Scaffold geometry and antibody obstruction</h2>
@@ -164,7 +164,7 @@ ul.tight li{margin:4px 0}
   <div class="formula"><span class="v">s_p1_free</span> = &Sigma;<sub>atoms</sub> &nbsp;p1(atom) &middot; [ atom is more than 4 &Aring; from the reference antigen ]</div>
   <p><code>p1(atom)</code> is the occupancy read at the atom. The distance condition selects atoms outside
   the specified reference-antigen boundary; atoms within that boundary do not contribute to the sum.</p>
-  <div class="io"><b>Input:</b> reference antigen, epitope definition, and scaffold structure. &nbsp;<b>&rarr; Output:</b> <code>s_p1_free</code>, the raw occupancy score used to rank pilot backbones. A separately fitted calibration is needed to estimate a clash count.</div>
+  <div class="io"><b>Input:</b> reference antigen, epitope definition, and scaffold structure. &nbsp;<b>&rarr; Output:</b> <code>s_p1_free</code>, the raw occupancy score used as the accessibility term for no-antibody runs. A separately fitted calibration is needed to estimate a clash count.</div>
 
   <h2>E. Score interpretation</h2>
   <h3>Raw score</h3>
@@ -172,7 +172,7 @@ ul.tight li{margin:4px 0}
   occupancy. Lower values indicate less predicted obstruction. The raw score is a continuous,
   occupancy-weighted sum, not a count of overlapping atoms.</p>
   <h3>Calibration</h3>
-  <p>An isotonic calibration maps the raw score to the AlphaFold&nbsp;3 clashing-residue scale. The raw
+  <p>An isotonic calibration maps the raw score to the clashing-residue scale. The raw
   and calibrated quantities are reported separately. The calibration is monotone, so it ranks designs
   against one epitope in the same order; because isotonic calibration can introduce ties, raw and
   calibrated rankings are not guaranteed to be strictly identical.</p>
@@ -181,16 +181,16 @@ ul.tight li{margin:4px 0}
   specify the pose of a particular antibody or provide a probability of experimental binding.</p>
 
   <h2>F. Use in the design pipeline</h2>
-  <h3>Backbone filtering</h3>
-  <p>The cloud pilot scores 16 RFdiffusion3 backbones for one epitope. It returns the half with the lowest <code>s_p1_free</code> scores, up to eight structures. In a full design run these retained structures can proceed to sequence design.
-  <a href="scaffold.html#step-filter">See the protocol control &rsaquo;</a></p>
+  <h3>Clash pre-filter</h3>
+  <p>The engine scores each generated design before folding and drops the ones over the AOMclash cutoff
+  (the no-antibody case; with an antibody present it counts real clashes instead). Because generation is
+  cheap, it over-generates until enough designs clear the filter, then folds the requested number.</p>
   <h3>Design evaluation</h3>
-  <p>After structure prediction, AOMclash can provide the obstruction term for designs without a reference
-  antibody (the <code>twelvemer</code> preset). When a reference antibody is available, the pipeline
-  calculates the geometric clash count against that structure instead.</p>
-  <p>Backbone filtering scores bare RFdiffusion3 backbones; final evaluation scores predicted designs. The
-  two stages operate on different structures, so their score distributions should be interpreted for the
-  corresponding stage.</p>
+  <p>After structure prediction, AOMclash supplies the accessibility term in the composite for designs
+  without an antibody. When an antibody is present (declared or auto-detected), the engine uses the clash
+  count against it instead.</p>
+  <p>Pre-filtering scores freshly generated designs; final evaluation scores predicted structures. The two
+  stages operate on different structures, so their score distributions should be read per stage.</p>
 
   <h2>G. Validation and implementation</h2>
   <h3>Reference agreement</h3>

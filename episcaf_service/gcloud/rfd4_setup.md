@@ -83,7 +83,7 @@ apptainer run --nv \
 
 ---
 
-## 2. Install ColabFold (AlphaFold2) — the oracle
+## 2. Install ColabFold (AlphaFold2) — the structure-prediction step
 
 John's composite is calibrated to **AF2**, so we use ColabFold (not AF3). The standard cluster install
 is localcolabfold:

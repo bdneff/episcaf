@@ -3,7 +3,7 @@
 **Keep this current.** Update it in the same change whenever a page, link, endpoint, feature, or the
 engine changes. It's the single source of truth for *what the platform is and where things live*.
 
-_Last updated: 2026-11-25 (RFD4 engine live; scaffold-count budget; benchmark timing in hand)._
+_Last updated: 2026-11-30 (RFD4 engine live; AOMclash no-antibody term wired into the composite; scaffold-count knob in the submit UI; cloud-lysozyme backend removed)._
 
 ---
 
@@ -20,8 +20,8 @@ worker that polls the request bucket.
 
 | Avenue | Page | How the epitope is chosen | Clash scoring |
 |---|---|---|---|
-| **Find antibody contacts** | `scaffold.html` | Upload a complex → auto-detect antibody (`/inspect`) **or** mark antibody chains/residues manually → residues within the contact cutoff (4 Å) become the epitope (computed in-browser) | real antibody (strict + §3.3 shadow) once `antibody_chains` is wired through; **AOMclash** planned for the no-antibody case |
-| **Find candidate regions** | `growpatch_tool.html` | Upload a lone antigen → growPatch enumerates candidate surface patches (optionally DiscoTope-ranked) → pick regions | no antibody → **AOMclash** estimate (planned; currently 0) |
+| **Find antibody contacts** | `scaffold.html` | Upload a complex → auto-detect antibody (`/inspect`) **or** mark antibody chains/residues manually → residues within the contact cutoff (4 Å) become the epitope (computed in-browser) | real Fab clash count (strict + §3.3 shadow), against the declared or auto-detected antibody |
+| **Find candidate regions** | `growpatch_tool.html` | Upload a lone antigen → growPatch enumerates candidate surface patches (optionally DiscoTope-ranked) → pick regions | no antibody → **AOMclash** accessibility term (`aom_s_p1_free`), live in the composite |
 
 Both build an epitope islands string (e.g. `A:205-216;A:278-292`) and submit it to the **same RFD4
 engine**: RFD4-Proteina → clash pre-filter → AF2 (ColabFold) → composite → ranked CSV + design PDBs.
@@ -169,8 +169,10 @@ pipeline (`scripts/`, `episcaf_pipeline/`) is separate research code, not the we
 ## 10. Known gaps / TODO
 
 In-flight this round (engine done where noted; wiring outward):
-- **Scaffold-count knob** — engine done (`target_scaffolds`/budget routine, tested). TODO: surface the
-  N input (default 32, max 128) in the submit UI → carry as `num_replicates` through the request bundle.
+- **Scaffold-count knob — DONE**: both submit pages (`scaffold.html`, `growpatch_tool.html`) show a
+  **Number of scaffolds** input (default 32, max 128) in the pilot box; it posts as `num_scaffolds` and
+  rides the request manifest as `num_replicates`, which the engine's `target_scaffolds`/budget routine
+  consumes. Tested (`tests/test_rfd4_budget.py`).
 - **AF2-fold parallelization** — in-job concurrent folding is DONE: `campaign.fold_selected` folds the
   selected N across the job's GPUs (one colabfold per GPU, pinned via `CUDA_VISIBLE_DEVICES`),
   thread-safe timing, serial by default. Enable by setting `--gres=gpu:N` + `EPISCAF_FOLD_WORKERS=N` in

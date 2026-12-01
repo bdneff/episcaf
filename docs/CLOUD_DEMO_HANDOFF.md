@@ -1,5 +1,13 @@
 # Claude handoff · Google Cloud demo · 2026-11-23
 
+> **Superseded (2026-11-30).** This is a dated snapshot of the Google Batch RFd3 "cloud-lysozyme" demo.
+> That demo was never shown to John and its backend was removed from the codebase on 2026-11-30 — the
+> `cloud_backbones.py` / `reference.py` code, `build-web.yaml`, the `cloud-batch` deploy mode, the
+> DiscoTope GPU image and the fixed-eight-backbone budget are all gone. The platform now runs one engine
+> (RFD4-Proteina → AF2 → composite, on Gemini) behind a single Cloud Run service. For what the platform
+> is now, see `docs/PLATFORM.md`; to operate it, see `episcaf_service/gcloud/README.md`. The rest of this
+> file is kept only as a record of that abandoned demo direction.
+
 **Start here in Brandon’s Mac checkout** at `~/Desktop/projects/episcaf/episcaf_v2`. The implementation is partly finished and uncommitted. Cloud Shell and GitHub do not have these changes. Read root `CLAUDE.md`, `docs/HANDOFF.md`, `docs/PIPELINE.md` and `episcaf_service/gcloud/README.md`. Inspect `git status --short --branch` and the current diff before editing. At handoff, local `main` and the remote-tracking `origin/pilot/private-simulated-runs` point to `2826684`. Brandon handles deployment. No live Google Cloud or Gemini job was submitted.
 
 ## What Brandon wants to show John
