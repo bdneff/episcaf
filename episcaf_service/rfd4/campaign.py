@@ -525,8 +525,11 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
         children: list[Candidate] = []
         for j, (seed, noise) in enumerate(rounds.plan_children(seeds, cfg)):   # (seed,noise) spread, capped
             child_out = gen_out / f"round_{round_idx}_child_{j}"
+            child_out.mkdir(parents=True, exist_ok=True)
+            child_spec = child_out / "refine.yaml"                             # re-noise the seed in place (§1.2)
+            generate.write_partial_diffusion_spec(cif_of[seed.design_id], child_spec)
             argv = list(rfd4_cmd) + generate.partial_diffusion_argv(
-                cif_of[seed.design_id], str(child_out), gen.designs_per_job, noise)[1:]
+                str(child_spec), str(child_out), gen.designs_per_job, noise)[1:]
             with rec.stage("generation", wave=f"r{round_idx}c{j}", n_requested=gen.designs_per_job):
                 subprocess.run(argv, check=True)
             cifs = sorted(child_out.glob("inference_samples/*/*_generated.cif"))

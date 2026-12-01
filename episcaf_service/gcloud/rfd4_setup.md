@@ -122,6 +122,17 @@ it errors.
 Note (Gemini QOS): an srun/sbatch of ≤2 h lands on the `axshort` QOS. A full RFD4 campaign may need a
 longer wall time / different QOS — size `handoff_rfd4.sbatch` accordingly in Phase 2.
 
+### 3b. Smoke test partial diffusion (the round-loop child step)
+
+```bash
+sbatch episcaf_service/gcloud/rfd4_partial_smoke.sbatch
+```
+
+Self-contained: it generates one de-novo design, then re-noises it with
+`generation.args.partial_trajectory_fraction_steps=0.3` and `input_as_annotated_cif: true` — the exact
+call `generate.partial_diffusion_argv` makes for seeded rounds (confirmed against the RFD4-Proteina
+cookbook, "Partial diffusion"). Success means a `*_generated.cif` child lands under `.../refine/`.
+
 ## 4. Smoke test ColabFold (GPU)
 
 ```bash

@@ -182,32 +182,37 @@ def generate_argv(spec_path: str, out_dir: str, num_replicates: int,
 # --------------------------------------------------------------------------------------------------
 # PARTIAL-DIFFUSION CHILD GENERATION  (phase-3 round loop; the one cluster-only seam, FLAGGED)
 # --------------------------------------------------------------------------------------------------
-def partial_diffusion_argv(parent_cif: str, out_dir: str, num_replicates: int, noise: float,
+def write_partial_diffusion_spec(parent_cif: str, path, name: str = "refine") -> str:
+    """Write the inputs spec for a partial-diffusion child: re-noise a parent design in place.
+
+    RFD4-Proteina re-applies the parent's own conditioning (the held epitope) when the input is its
+    annotated generated CIF and `input_as_annotated_cif: true` — so no contig/condition rebuild is
+    needed, the epitope stays where the parent put it (RFD4-Proteina cookbook, "Partial diffusion").
+    """
+    text = f"{name}:\n  input: {parent_cif}\n  input_as_annotated_cif: true\n"
+    with open(path, "w") as fh:
+        fh.write(text)
+    return text
+
+
+def partial_diffusion_argv(spec_path: str, out_dir: str, num_replicates: int, noise: float,
                            hf_ckpt: str = "nvidia/RFD4-Proteina", drop_metrics: bool = True) -> list[str]:
     """The `rfd4-generate` command for ONE partial-diffusion child batch off a winning design.
 
-    A child re-noises a seed's RFD4 backbone part-way (`noise` fraction of the sampling steps) and
-    denoises again with the epitope held fixed in place — John §1.2 "Child job" (task=existing-structure,
-    structureOperation=partial-diffusion, keepFixedResiduesInPlace=TRUE, partialMode/noiseLevel) and
-    §2.3. The epitope stays where the parent put it, so the child inherits the parent's layout and the
-    scorer maps it the same way.
+    A child re-noises a seed's design part-way and denoises again with the epitope held in place —
+    John §1.2 "Child job" (partialMode/noiseLevel) and §2.3. `spec_path` is a partial-diffusion inputs
+    spec (write_partial_diffusion_spec) whose `input` is the seed's annotated `*_generated.cif`; the
+    epitope conditioning rides along, so the child inherits the parent's layout and the scorer maps it
+    the same way.
 
-    !!! FLAG — UNVERIFIED RFD4-Proteina PARTIAL-DIFFUSION CLI !!!
-    John runs this through Tamarind's `rfd4-proteina` tool (its partialMode/noiseLevel knobs, §1.2);
-    we drive the RFD4-Proteina CLI directly on Gemini, as the de-novo path does, so the token names
-    below (`task=partial_diffusion`, `partial_diffusion.noise_level`, `input_structure`) are a sensible
-    guess that MUST be confirmed on a Gemini smoke run against the RFD4-Proteina docs
-    (docs/how-to/input_prep/, skills/rfd4-proteina-generate/) before a real campaign. Everything
-    partial-diffusion-specific is confined to THIS function on purpose, mirroring the RFd3-era prior
-    art (episcaf_pipeline/ipd_driver.partial_diffusion_rfd3_payload) — confirming the schema is then a
-    one-function edit, and the round-loop orchestration above/around it is already correct and tested.
-
-    `noise` is a fraction in (0.05, 1.0] (John §1.3: 0.3 / 0.5 / 0.8); higher changes the parent more.
+    Interface confirmed against the RFD4-Proteina source + cookbook (docs/how-to/cookbook.md,
+    "Partial diffusion"; search/vanilla.resolve_partial_t): the noise knob is
+    `generation.args.partial_trajectory_fraction_steps` — John's noiseLevel, a FRACTION in (0, 1] of
+    the trajectory to re-run (§1.3: 0.3 / 0.5 / 0.8; larger drifts further, 1.0 regenerates).
     """
-    argv = ["rfd4-generate", f"input_structure={parent_cif}", f"out_dir={out_dir}",
+    argv = ["rfd4-generate", f"inputs={spec_path}", f"out_dir={out_dir}",
             f"num_replicates={num_replicates}", f"hf_ckpt_path={hf_ckpt}",
-            "task=partial_diffusion", f"partial_diffusion.noise_level={noise}",
-            "partial_diffusion.keep_fixed_residues_in_place=True"]
+            f"generation.args.partial_trajectory_fraction_steps={noise}"]
     if drop_metrics:
         argv.append("~metrics")
     return argv
