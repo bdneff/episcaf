@@ -207,10 +207,14 @@ Carried:
   146→0.37). Surfaced as a results column. Remaining: the real AOM occupancy shells in the viewer mesh
   (currently a sphere). A future calibration (isotonic s_p1_free→clash-count) could put it on a count
   scale, but the raw score ranks identically (monotone).
-- Phase 3: seeded partial-diffusion rounds. **Decision logic DONE + tested** (`rfd4/rounds.py`:
-  `select_seeds` / `should_stop` / `plan_children` / `dedupe_children`, dials in GenerationConfig;
-  `tests/test_rfd4_rounds.py`). **Remaining:** the round loop that generates children via RFD4 partial
-  diffusion (`task=existing-structure`, noise 0.3/0.5/0.8) and folds them — needs the partial-diffusion
-  generation spec + a cluster run. §6 eval panel shows 9/24 epitopes only pass *with* rounds; §6.1 is a
-  24-epitope validation set (8PWW: 70 passing, best composite 2.94).
+- Phase 3: seeded partial-diffusion rounds. **Round loop DONE + CPU-tested** (`rfd4/campaign.run_campaign`
+  drives round 1 de-novo → seed/stop/dedupe via the tested `rfd4/rounds.py` → partial-diffusion children,
+  noise 0.3/0.5/0.8, until `success_designs` pass or `max_rounds`; §1.3 dials in GenerationConfig;
+  lineage columns `round`/`job_type`/`parent_id`/`partial_t` on the results CSV; per-round
+  `rounds_summary.csv` + `af2_selection_R<k>.csv` and a per-campaign `final_summary.csv` in John's §6.2 /
+  Appendix-A shape; `tests/test_rfd4_round_loop.py`). **One remaining cluster-only unknown:** the
+  RFD4-Proteina partial-diffusion CLI args, isolated + flagged in `generate.partial_diffusion_argv` —
+  confirm on a Gemini smoke run (as the de-novo generate path was). §6 eval panel shows 9/24 epitopes only
+  pass *with* rounds; §6.1 is the 24-epitope validation set (8PWW: 70 passing, best composite 2.94), which
+  `final_summary.csv` is built to be diffed against.
 - Optional: antigen upload > 103-residue epitope guardrails; AF3/Boltz predictor backends.

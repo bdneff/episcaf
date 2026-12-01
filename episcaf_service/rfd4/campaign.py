@@ -1,9 +1,13 @@
-"""Single-pass campaign: antigen + epitope -> RFD4 scaffolds -> clash filter -> AF2 -> composite
--> ranked results. Chains the tested primitives (generate, read, clash, fold, score). The seeded
-partial-diffusion round loop (phase 3) layers on top of evaluate_design + the generate/fold calls.
+"""Campaign orchestration: antigen + epitope -> RFD4 scaffolds -> clash filter -> AF2 -> composite
+-> ranked results, over John's seeded partial-diffusion round loop (§2.3). Chains the tested
+primitives (generate, read, clash, fold, score, rounds). Round 1 is de-novo (§2.2); later rounds
+re-noise the best designs with partial diffusion (epitope held in place) until `success_designs`
+pass or `max_rounds` (§1.3). The seed/stop/dedupe decisions are the tested rfd4/rounds.py functions.
 
 evaluate_design() is pure (structures in, metrics out) and unit-tested. run_campaign() adds the
-subprocess calls to rfd4-generate and the structure-prediction step, which only run on Gemini.
+subprocess calls to rfd4-generate and the structure-prediction step, which only run on Gemini; the
+round loop itself is CPU-tested with those seams faked (tests/test_rfd4_round_loop.py). The one
+cluster-only unknown is generate.partial_diffusion_argv (confirm its CLI args on a Gemini smoke run).
 
 Residue-numbering note (validate on first real run): the design CIF is 0-indexed (label_seq_id);
 ColabFold PDBs are 1-indexed, so af2_resnum = design_seq_id + af2_offset (default 1). Native residues
@@ -23,7 +27,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
 
-from episcaf_service.rfd4 import clash, generate, read, score, timing, topology, viewer
+from episcaf_service.rfd4 import clash, generate, geom, read, rounds, score, timing, topology, viewer
 from episcaf_service.rfd4.config import DEFAULT, EngineConfig
 
 
@@ -56,6 +60,12 @@ class DesignResult:
     backbone_clashes: int
     model_pdb: str
     aom_s_p1_free: float = None     # no-antibody accessibility (AOMclash); None when an antibody is used
+    # --- lineage (John Appendix A final_results.csv + §2.3) ---
+    round: int = 1                  # round that produced this design (1 = de-novo; >1 = seeded)
+    job_type: str = "denovo"        # "denovo" | "partial" (partial-diffusion child)
+    parent_id: str = ""             # the seed design_id a child was re-noised from ("" for de-novo)
+    partial_t: float = None         # the child's partial-diffusion noise fraction (None for de-novo)
+    ca: "np.ndarray" = None         # full-chain CA in the shared native epitope frame (seed/dedupe; not a CSV col)
 
 
 def _paired_epitope_backbone(design: read.RFD4Design, native: read.Structure, epitope_native: list):
@@ -96,6 +106,36 @@ def backbone_prefilter_clashes(design: read.RFD4Design, native: read.Structure,
     return shadow
 
 
+def _ca_native_frame_from_bb(epi_bb_mobile: np.ndarray, epi_bb_native: np.ndarray,
+                             full_ca: np.ndarray):
+    """Put a design's full-chain CA into the shared native epitope frame, using the same epitope-backbone
+    Kabsch alignment the clash filter uses. This is the frame rounds.select_seeds/dedupe_children compare
+    CA in (position-wise, §2.3). Returns None when the alignment can't be formed."""
+    if len(epi_bb_mobile) == 0 or epi_bb_mobile.shape != epi_bb_native.shape or len(full_ca) == 0:
+        return None
+    rot, rc, mc = geom.kabsch(epi_bb_native, epi_bb_mobile)
+    return geom.apply_transform(full_ca, rot, rc, mc)
+
+
+def design_ca_native_frame(design: read.RFD4Design, native: read.Structure, epitope_native: list):
+    """The RFD4 backbone's CA in the native epitope frame (pre-AF2; used to dedupe children, §2.3)."""
+    dbb, nbb, _ = _paired_epitope_backbone(design, native, epitope_native)
+    return _ca_native_frame_from_bb(dbb, nbb, design.ca_xyz())
+
+
+def af2_ca_native_frame(design: read.RFD4Design, native: read.Structure, af2_struct: read.Structure,
+                        epitope_native: list, af2_chain: str = "A"):
+    """The AF2 model's full-chain CA in the native epitope frame (for seed selection across rounds,
+    §2.3). Pairs AF2 residues to the design by ordinal position, exactly as evaluate_design does, so
+    this is correct whatever the AF2/design numbering."""
+    _dbb, nbb, used = _paired_epitope_backbone(design, native, epitope_native)
+    af2_resnums = sorted({a.seq_id for a in af2_struct.atoms if a.chain == af2_chain})
+    ordinal = {sid: i for i, sid in enumerate(design.seq_ids)}
+    rows = [af2_resnums[ordinal[s]] for s in used if s in ordinal and ordinal[s] < len(af2_resnums)]
+    af2_epi_bb = af2_struct.backbone_xyz(af2_chain, rows)
+    return _ca_native_frame_from_bb(af2_epi_bb, nbb, af2_struct.ca_xyz([af2_chain]))
+
+
 def evaluate_design(design: read.RFD4Design, native: read.Structure, af2_struct: read.Structure,
                     mean_pae: float, antibody_chains, epitope_native: list, cfg: EngineConfig = DEFAULT,
                     af2_chain: str = "A") -> dict:
@@ -133,7 +173,8 @@ def evaluate_design(design: read.RFD4Design, native: read.Structure, af2_struct:
 
 
 _CSV_COLS = ["design_id", "sequence", "epitope_rmsd", "overall_rmsd", "overall_pae",
-             "af_clashes", "af_clashes_strict", "composite", "backbone_clashes", "aom_s_p1_free"]
+             "af_clashes", "af_clashes_strict", "composite", "backbone_clashes", "aom_s_p1_free",
+             "round", "job_type", "parent_id", "partial_t"]
 
 
 def write_results(out_dir: Path, results: list[DesignResult]):
@@ -170,6 +211,13 @@ class Candidate:
     design: "read.RFD4Design"
     backbone_clashes: int
     passes: bool
+    # --- lineage + geometry for the round loop (phase 3) ---
+    round: int = 1                  # round that generated this backbone (1 = de-novo; >1 = seeded)
+    cif_path: str = ""              # the generated CIF this backbone came from (re-noised for children)
+    job_type: str = "denovo"        # "denovo" | "partial"
+    parent_id: str = ""             # seed design_id a child was re-noised from
+    partial_t: float = None         # the child's noise fraction
+    ca: "np.ndarray" = None         # full-chain CA in the native epitope frame (pre-AF2 dedupe, §2.3)
 
 
 def select_scaffolds(pool: list[Candidate], target_n: int) -> list[Candidate]:
@@ -220,6 +268,80 @@ def fold_selected(selected, fold_one, workers: int, gpus: list) -> list:
             gpu_q.put(g)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
         return list(ex.map(worker, selected))
+
+
+def _write_selection(out_dir, round_idx, selected):
+    """af2_selection_R<k>.csv — which backbones were sent to the structure-prediction step this round
+    and why (John §2.3: 'every decision is written to af2_selection_R<k>.csv')."""
+    path = Path(out_dir) / f"af2_selection_R{round_idx}.csv"
+    with path.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["design_id", "round", "job_type", "parent_id",
+                                           "partial_t", "backbone_clashes", "passed_prefilter"])
+        w.writeheader()
+        for c in selected:
+            w.writerow({"design_id": c.design_id, "round": c.round, "job_type": c.job_type,
+                        "parent_id": c.parent_id, "partial_t": c.partial_t,
+                        "backbone_clashes": c.backbone_clashes, "passed_prefilter": c.passes})
+
+
+def _round_summary_row(round_idx, job_type, pool, round_results, cfg):
+    """One rounds_summary.csv row (John §2.3): what this round generated, pre-filtered, scored and passed."""
+    comps = [r.composite for r in round_results if r.composite is not None]
+    return {"round": round_idx, "job_type": job_type, "n_generated": len(pool),
+            "n_passed_prefilter": sum(1 for c in pool if c.passes), "n_scored": len(round_results),
+            "n_pass": sum(1 for c in comps if c >= cfg.composite.success_composite),
+            "best_composite": round(max(comps), 4) if comps else ""}
+
+
+def _write_round_summary(out_dir, rows):
+    cols = ["round", "job_type", "n_generated", "n_passed_prefilter", "n_scored", "n_pass", "best_composite"]
+    with (Path(out_dir) / "rounds_summary.csv").open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=cols)
+        w.writeheader()
+        w.writerows(rows)
+
+
+def _root_progenitors(results) -> dict:
+    """Map each design_id to its root de-novo progenitor by tracing parent_id up the lineage (a de-novo
+    design is its own root). Drives 'distinct progenitors in the top 10' (John §6.2 / Figure 1)."""
+    by_id = {r.design_id: r for r in results}
+    root = {}
+    for r in results:
+        cur, seen = r.design_id, set()
+        while cur in by_id and by_id[cur].parent_id and cur not in seen:
+            seen.add(cur)
+            cur = by_id[cur].parent_id
+        root[r.design_id] = cur
+    return root
+
+
+def _final_summary(epitope, antibody_chains, rounds_run, results, n_generated, cfg) -> dict:
+    """One per-campaign row in John's §6.2 / Appendix A final_summary.csv shape — the numbers the
+    24-epitope evaluation panel (Figure 1) compares on: best composite, designs passing, median top-10
+    epitope RMSD, distinct progenitors in the top 10, and estimated weighted hours."""
+    scored = [r for r in results if r.composite is not None]
+    ranked = sorted(scored, key=lambda r: -r.composite)
+    top10 = ranked[:10]
+    root = _root_progenitors(results)
+    epi_top10 = [r.epitope_rmsd for r in top10
+                 if r.epitope_rmsd is not None and not (isinstance(r.epitope_rmsd, float) and math.isnan(r.epitope_rmsd))]
+    # weighted Tamarind-hours UNIT (John §2.4: 0.17 WH per RFD4 job, 0.034 per AF2 design) — a cost unit
+    # for comparison with his table, NOT our wall-clock on Gemini.
+    rfd4_jobs = math.ceil(n_generated / max(cfg.generation.designs_per_job, 1))
+    return {"epitope": epitope, "antibody": ",".join(antibody_chains) if antibody_chains else "",
+            "rounds": rounds_run, "designs_scored": len(scored),
+            "best_composite": round(ranked[0].composite, 4) if ranked else "",
+            "designs_pass": sum(1 for r in scored if r.composite >= cfg.composite.success_composite),
+            "median_epitope_rmsd_top10": round(float(np.median(epi_top10)), 4) if epi_top10 else "",
+            "distinct_progenitors_top10": len({root[r.design_id] for r in top10}),
+            "weighted_hours": round(0.17 * rfd4_jobs + 0.034 * len(scored), 1)}
+
+
+def _write_final_summary(out_dir, summary):
+    with (Path(out_dir) / "final_summary.csv").open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(summary.keys()))
+        w.writeheader()
+        w.writerow(summary)
 
 
 def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, native_path: str = None,
@@ -291,44 +413,38 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
     generate.write_spec(spec, spec_path)
     gen_out = out / "rfd4"
 
-    # --- generation budget: waves of RFD4 + backbone pre-filter until N clash-free backbones (or the
-    # try cap). Clashers don't count against N; we only pay the structure-prediction step on N. ---
-    _p("generating scaffolds")
-    pool: list[Candidate] = []
-    n_generated = 0
-    wave = 0
-    while True:
-        n_passed = sum(1 for c in pool if c.passes)
-        batch = wave_size(target_n, n_passed, n_generated, gen.designs_per_job, max_tries)
-        if batch <= 0:
-            break
-        wave_out = gen_out / f"wave_{wave}"
-        argv = list(rfd4_cmd) + generate.generate_argv(str(spec_path), str(wave_out), batch)[1:]
-        with rec.stage("generation", wave=wave, n_requested=batch):
-            subprocess.run(argv, check=True)
-        for cif in sorted(wave_out.glob("inference_samples/*/*_generated.cif")):
+    # ============================ the round loop (John §2.3) ============================
+    # Round 1 is de-novo (§2.2): waves of RFD4 generation + backbone pre-filter until N clash-free
+    # backbones (or the try cap), the structure-prediction step on the selected N, then score. Later
+    # rounds are seeded (§2.3): re-noise the best designs with partial diffusion (epitope held in
+    # place), score the children, repeat — until `success_designs` pass or `max_rounds` (§1.3). The
+    # seed/stop/dedupe decisions are the tested rfd4/rounds.py primitives; this function only drives the
+    # subprocess generation + the structure-prediction step around them.
+    view_lock = threading.Lock()
+    prog = {"folded": 0}
+    prog_lock = threading.Lock()
+    counter = {"n": 0}                 # global backbone id counter (unique across rounds, for AF2)
+    cif_of: dict[str, str] = {}        # design_id -> its generated CIF (re-noised when it seeds, §1.2)
+
+    def _ingest(cif_paths, round_idx, job_type, parents=None, noise=None) -> list[Candidate]:
+        """Read generated CIFs -> prefiltered Candidates (clash count + native-frame CA), tagging each
+        with a global id, round and lineage. `parents`/`noise` are per-cif (children) or None (de-novo)."""
+        cands = []
+        for i, cif in enumerate(cif_paths):
             design = read.read_rfd4_cif(str(cif))
-            did = f"scaffold_{n_generated}"                 # global id across waves (unique for AF2)
-            n_generated += 1
+            did = f"scaffold_{counter['n']}"
+            counter["n"] += 1
+            cif_of[did] = str(cif)
             with rec.stage("backbone_prefilter", did):
                 bb_clash = backbone_prefilter_clashes(design, native, antibody_chains, epitope_native, cfg)
-            pool.append(Candidate(did, design, bb_clash,
-                                  clash.passes_backbone_prefilter(bb_clash, cfg.clash)))
-        wave += 1
+            cands.append(Candidate(
+                did, design, bb_clash, clash.passes_backbone_prefilter(bb_clash, cfg.clash),
+                round=round_idx, cif_path=str(cif), job_type=job_type,
+                parent_id=(parents[i] if parents else ""), partial_t=(noise[i] if noise else None),
+                ca=design_ca_native_frame(design, native, epitope_native)))
+        return cands
 
-    selected = select_scaffolds(pool, target_n)
-    n_passed = sum(1 for c in pool if c.passes)
-
-    # --- structure-prediction step on the selected N, then score. The per-design fold is independent,
-    # so it runs serially (fold_workers=1, default) or concurrently across the job's GPUs (one colabfold
-    # subprocess per GPU). This is the stage the future cross-node SLURM array would shard instead. ---
-    view_lock = threading.Lock()
-    n_total = len(selected)
-    done = [0]
-    done_lock = threading.Lock()
-    _p(f"predicting structures 0/{n_total}")
-
-    def fold_and_score(cand: Candidate, gpu=None) -> DesignResult:
+    def _fold_score(cand: Candidate, gpu=None) -> DesignResult:
         design, did, bb_clash = cand.design, cand.design_id, cand.backbone_clashes
         t0 = time.perf_counter()                            # timed by hand so the fold event carries
         fold = predictor.predict(design.sequence, did, str(out / "af2"), gpu=gpu)   # the MSA/model split
@@ -340,6 +456,7 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
         with rec.stage("scoring", did):
             af2_struct = read.read_pdb(fold.model_pdb)
             m = evaluate_design(design, native, af2_struct, fold.mean_pae, antibody_chains, epitope_native, cfg)
+            ca = af2_ca_native_frame(design, native, af2_struct, epitope_native)   # seed/dedupe frame (§2.3)
         # viewer assets: AF2 model aligned onto the native epitope + native antigen/antibody (detected
         # if antibody_chains is empty). Serialised: all designs share one viewer/native.pdb.
         with view_lock:
@@ -359,23 +476,86 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
             # and every design is ranked by its accessibility. af_clashes stays the (0) antibody count.
             m = {**m, "composite": score.composite(aom, m["epitope_rmsd"], m["overall_rmsd"],
                                                    m["overall_pae"], cfg.composite)}
-        with done_lock:
-            done[0] += 1
-            _p(f"predicting structures {done[0]}/{n_total}")
+        with prog_lock:
+            prog["folded"] += 1
+            _p(f"predicting structures {prog['folded']}")
         return DesignResult(design_id=did, sequence=design.sequence, backbone_clashes=bb_clash,
-                            model_pdb=fold.model_pdb, aom_s_p1_free=aom, **m)
+                            model_pdb=fold.model_pdb, aom_s_p1_free=aom, round=cand.round,
+                            job_type=cand.job_type, parent_id=cand.parent_id, partial_t=cand.partial_t,
+                            ca=ca, **m)
 
     workers = max(1, cfg.predictor.fold_workers)
-    results = fold_selected(selected, fold_and_score, workers, timing.visible_gpus())
-    rec.note(target_scaffolds=target_n, n_generated=n_generated, n_passed_prefilter=n_passed,
-             n_selected=len(selected), n_folded=len(results), n_scored=len(results), fold_workers=workers)
+
+    def _fold_all(selected):
+        return fold_selected(selected, _fold_score, workers, timing.visible_gpus())
+
+    all_results: list[DesignResult] = []
+    round_rows: list[dict] = []
+
+    # ---- round 1: de-novo waves (§2.2) ----
+    _p("generating scaffolds")
+    pool: list[Candidate] = []
+    wave = 0
+    while True:
+        n_passed = sum(1 for c in pool if c.passes)
+        batch = wave_size(target_n, n_passed, counter["n"], gen.designs_per_job, max_tries)
+        if batch <= 0:
+            break
+        wave_out = gen_out / f"round_1_wave_{wave}"
+        argv = list(rfd4_cmd) + generate.generate_argv(str(spec_path), str(wave_out), batch)[1:]
+        with rec.stage("generation", wave=wave, n_requested=batch):
+            subprocess.run(argv, check=True)
+        pool += _ingest(sorted(wave_out.glob("inference_samples/*/*_generated.cif")), 1, "denovo")
+        wave += 1
+
+    selected = select_scaffolds(pool, target_n)
+    _write_selection(out, 1, selected)
+    r1 = _fold_all(selected)
+    all_results += r1
+    round_rows.append(_round_summary_row(1, "denovo", pool, r1, cfg))
+
+    # ---- seeded partial-diffusion rounds (§2.3): re-noise the best designs until pass/round cap ----
+    round_idx = 1
+    while not rounds.should_stop([r.composite for r in all_results], round_idx, cfg):
+        seeds = rounds.select_seeds(all_results, cfg)       # best, diverse, pooled over all rounds (§1.3)
+        if not seeds:
+            break                                           # nothing worth re-noising -> stop early
+        round_idx += 1
+        _p(f"round {round_idx}: generating children")
+        children: list[Candidate] = []
+        for j, (seed, noise) in enumerate(rounds.plan_children(seeds, cfg)):   # (seed,noise) spread, capped
+            child_out = gen_out / f"round_{round_idx}_child_{j}"
+            argv = list(rfd4_cmd) + generate.partial_diffusion_argv(
+                cif_of[seed.design_id], str(child_out), gen.designs_per_job, noise)[1:]
+            with rec.stage("generation", wave=f"r{round_idx}c{j}", n_requested=gen.designs_per_job):
+                subprocess.run(argv, check=True)
+            cifs = sorted(child_out.glob("inference_samples/*/*_generated.cif"))
+            children += _ingest(cifs, round_idx, "partial",
+                                parents=[seed.design_id] * len(cifs), noise=[noise] * len(cifs))
+        # dedupe children against every design kept so far, pre-AF2 (§2.3); cap AF2 per round (§1.3)
+        kept = [r for r in all_results if r.ca is not None]
+        unique = rounds.dedupe_children([c for c in children if c.ca is not None], kept, cfg)
+        selected = select_scaffolds(unique, min(gen.af2_cap_per_round, max(len(unique), 1)))
+        _write_selection(out, round_idx, selected)
+        rk = _fold_all(selected)
+        all_results += rk
+        round_rows.append(_round_summary_row(round_idx, "partial", unique, rk, cfg))
+
+    # ---- write-out: ranked results + per-round + per-campaign summary (Appendix A) ----
+    n_pass = sum(1 for r in all_results
+                 if r.composite is not None and r.composite >= cfg.composite.success_composite)
+    rec.note(target_scaffolds=target_n, n_generated=counter["n"], rounds=round_idx,
+             n_scored=len(all_results), n_passed=n_pass, fold_workers=workers)
+    _write_round_summary(out, round_rows)
+    summary = _final_summary(epitope, antibody_chains, round_idx, all_results, counter["n"], cfg)
+    _write_final_summary(out, summary)
     (out / "campaign.json").write_text(json.dumps(
         {"antigen": antigen_path, "epitope": epitope, "target_scaffolds": target_n,
-         "antibody_chains": list(antibody_chains), "n_generated": n_generated,
-         "n_passed_prefilter": n_passed, "n_scored": len(results)}, indent=2))
+         "antibody_chains": list(antibody_chains), "rounds": round_idx,
+         "n_generated": counter["n"], "n_scored": len(all_results), "summary": summary}, indent=2))
     rec.write(out / "timings.json")                        # before write_results so it lands in the zip
-    write_results(out, results)
-    return results
+    write_results(out, all_results)
+    return all_results
 
 
 def main():

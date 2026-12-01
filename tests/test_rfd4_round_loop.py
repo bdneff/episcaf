@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""The seeded partial-diffusion ROUND LOOP (campaign.run_campaign, John §2.3) driven end-to-end with
+the three cluster-only seams faked: RFD4 generation (subprocess), the CIF reader, and the structure
+predictor. The round decisions come from the real rfd4/rounds.py primitives, so this test exercises
+the LOOP WIRING: round 1 is de-novo, a seeded round re-noises the winners (correct parent_id/round/
+partial_t), the run stops on success, and the per-round + per-campaign summary files are written.
+
+Run:  PYTHONPATH=. /Users/bneff/micromamba/envs/bcell-repair/bin/python tests/test_rfd4_round_loop.py
+"""
+import csv
+import itertools
+import sys
+import tempfile
+import types
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from episcaf_service.rfd4 import campaign as C  # noqa: E402
+from episcaf_service.rfd4 import config as CFG  # noqa: E402
+from episcaf_service.rfd4 import read as R  # noqa: E402
+
+EPITOPE = "A:10-11"
+
+
+def _small_cfg():
+    """Tiny scale so the loop is fast but still fans out: 2 scaffolds/round, 2 designs/job, 2 noise
+    levels, de-novo composites below the pass bar but above the seed bar, children that pass."""
+    gen = CFG.GenerationConfig(designs_per_job=2, target_scaffolds=2, max_scaffolds=8,
+                               max_generation_tries=2, af2_cap_per_round=4, n_seeds_max=2,
+                               noise_levels=(0.3, 0.5), seed_min_composite=0.5,
+                               seed_min_separation=1.0, dedupe_rmsd=0.3, max_rounds=5)
+    return CFG.EngineConfig(generation=gen)
+
+
+def _install_fakes(monkey: list):
+    """Patch the cluster-only seams on the campaign module; record originals for teardown."""
+    kcount = itertools.count()
+
+    def fake_run(argv, check=True):
+        out_dir = next(a.split("=", 1)[1] for a in argv if a.startswith("out_dir="))
+        nrep = int(next(a.split("=", 1)[1] for a in argv if a.startswith("num_replicates=")))
+        base = Path(out_dir) / "inference_samples"
+        for i in range(nrep):
+            d = base / f"s{i}"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"{i}_generated.cif").write_text("fake")
+        return types.SimpleNamespace(returncode=0)
+
+    def fake_read_cif(path):
+        d = R.RFD4Design(atoms=(R.Atom(1, "CA", "C", "ALA", (0, 0, 0)),
+                                R.Atom(2, "CA", "C", "LEU", (10, 0, 0))),
+                         epitope_seq_ids=(1,), native_of={1: ("A", 10)})
+        d._k = next(kcount)                         # unique id -> distinct ca, scheduled composite
+        return d
+
+    def fake_ca(design, *a, **k):
+        return np.full((4, 3), float(design._k) * 10.0)   # distinct per design (>1 A apart)
+
+    def fake_eval(design, native, af2_struct, mean_pae, antibody_chains, epitope_native, cfg, af2_chain="A"):
+        comp = 0.6 if design._k < 2 else 2.0        # round-1 de-novo seeds (0.6); children pass (2.0)
+        return {"epitope_rmsd": 0.3, "overall_rmsd": 0.8, "overall_pae": 3.0,
+                "af_clashes": 0, "af_clashes_strict": 0, "composite": comp}
+
+    class FakePredictor:
+        def predict(self, seq, did, out_dir, gpu=None):
+            return types.SimpleNamespace(model_pdb=f"{did}.pdb", mean_pae=3.0, out_dir=None)
+
+    patches = {
+        (C, "evaluate_design"): fake_eval,
+        (C, "backbone_prefilter_clashes"): lambda *a, **k: 0,
+        (C, "design_ca_native_frame"): fake_ca,
+        (C, "af2_ca_native_frame"): fake_ca,
+        (C.subprocess, "run"): fake_run,
+        (C.read, "read_rfd4_cif"): fake_read_cif,
+        (C.read, "read_pdb"): lambda path: R.Structure(atoms=[]),
+        (C.generate, "ensure_cif"): lambda path, out_dir=None: str(path),
+        (C.viewer, "write_viewer_files"): lambda *a, **k: None,
+    }
+    for (obj, name), fn in patches.items():
+        monkey.append((obj, name, getattr(obj, name)))
+        setattr(obj, name, fn)
+    return FakePredictor()
+
+
+def _run(out: Path):
+    """Run one faked campaign into `out` (kept alive by the caller for file assertions)."""
+    monkey = []
+    predictor = _install_fakes(monkey)
+    try:
+        return C.run_campaign("antigen.pdb", EPITOPE, str(out), predictor=predictor,
+                              antibody_chains=("H",), cfg=_small_cfg())
+    finally:
+        for obj, name, orig in monkey:
+            setattr(obj, name, orig)
+
+
+def test_round_loop_seeds_and_stops():
+    with tempfile.TemporaryDirectory() as d:
+        results = _run(Path(d) / "run")
+    r1 = [r for r in results if r.round == 1]
+    r2 = [r for r in results if r.round == 2]
+    assert r1 and all(r.job_type == "denovo" and r.parent_id == "" for r in r1), r1
+    assert r2 and all(r.job_type == "partial" for r in r2), r2
+    assert all(r.parent_id in {x.design_id for x in r1} for r in r2), "children must point at round-1 seeds"
+    assert all(r.partial_t in (0.3, 0.5) for r in r2), "children carry their noise level"
+    assert max(r.round for r in results) == 2, "should stop at round 2 once 3 designs pass"
+
+
+def test_round_loop_writes_summary_files():
+    with tempfile.TemporaryDirectory() as d:
+        out = Path(d) / "run"
+        _run(out)
+        assert (out / "rounds_summary.csv").is_file()
+        assert (out / "final_summary.csv").is_file()
+        assert (out / "af2_selection_R1.csv").is_file() and (out / "af2_selection_R2.csv").is_file()
+
+        rounds = list(csv.DictReader((out / "rounds_summary.csv").open()))
+        assert [r["job_type"] for r in rounds] == ["denovo", "partial"], rounds
+
+        summ = next(csv.DictReader((out / "final_summary.csv").open()))
+        assert summ["rounds"] == "2"
+        assert int(summ["designs_pass"]) >= 3, summ
+        # top-10 are the passing children; they descend from the two round-1 de-novo seeds
+        assert summ["distinct_progenitors_top10"] == "2", summ
+
+        header = (out / "final_results.csv").read_text().splitlines()[0]
+        for col in ("round", "job_type", "parent_id", "partial_t"):
+            assert col in header, header
+
+
+def main():
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
+    for t in tests:
+        t()
+        print(f"ok   {t.__name__}")
+    print(f"\n{len(tests)}/{len(tests)} passed")
+
+
+if __name__ == "__main__":
+    main()

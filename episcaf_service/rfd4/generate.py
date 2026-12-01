@@ -177,3 +177,37 @@ def generate_argv(spec_path: str, out_dir: str, num_replicates: int,
     if drop_metrics:
         argv.append("~metrics")
     return argv
+
+
+# --------------------------------------------------------------------------------------------------
+# PARTIAL-DIFFUSION CHILD GENERATION  (phase-3 round loop; the one cluster-only seam, FLAGGED)
+# --------------------------------------------------------------------------------------------------
+def partial_diffusion_argv(parent_cif: str, out_dir: str, num_replicates: int, noise: float,
+                           hf_ckpt: str = "nvidia/RFD4-Proteina", drop_metrics: bool = True) -> list[str]:
+    """The `rfd4-generate` command for ONE partial-diffusion child batch off a winning design.
+
+    A child re-noises a seed's RFD4 backbone part-way (`noise` fraction of the sampling steps) and
+    denoises again with the epitope held fixed in place — John §1.2 "Child job" (task=existing-structure,
+    structureOperation=partial-diffusion, keepFixedResiduesInPlace=TRUE, partialMode/noiseLevel) and
+    §2.3. The epitope stays where the parent put it, so the child inherits the parent's layout and the
+    scorer maps it the same way.
+
+    !!! FLAG — UNVERIFIED RFD4-Proteina PARTIAL-DIFFUSION CLI !!!
+    John runs this through Tamarind's `rfd4-proteina` tool (its partialMode/noiseLevel knobs, §1.2);
+    we drive the RFD4-Proteina CLI directly on Gemini, as the de-novo path does, so the token names
+    below (`task=partial_diffusion`, `partial_diffusion.noise_level`, `input_structure`) are a sensible
+    guess that MUST be confirmed on a Gemini smoke run against the RFD4-Proteina docs
+    (docs/how-to/input_prep/, skills/rfd4-proteina-generate/) before a real campaign. Everything
+    partial-diffusion-specific is confined to THIS function on purpose, mirroring the RFd3-era prior
+    art (episcaf_pipeline/ipd_driver.partial_diffusion_rfd3_payload) — confirming the schema is then a
+    one-function edit, and the round-loop orchestration above/around it is already correct and tested.
+
+    `noise` is a fraction in (0.05, 1.0] (John §1.3: 0.3 / 0.5 / 0.8); higher changes the parent more.
+    """
+    argv = ["rfd4-generate", f"input_structure={parent_cif}", f"out_dir={out_dir}",
+            f"num_replicates={num_replicates}", f"hf_ckpt_path={hf_ckpt}",
+            "task=partial_diffusion", f"partial_diffusion.noise_level={noise}",
+            "partial_diffusion.keep_fixed_residues_in_place=True"]
+    if drop_metrics:
+        argv.append("~metrics")
+    return argv
