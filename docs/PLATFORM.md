@@ -94,6 +94,23 @@ epitope regions + `workflow=rfd4-scaffold-v1`) → data-mover worker (`gcloud/pi
 fetches, `sbatch`es `handoff_rfd4.sbatch` on gpu-a100 → `handoff_rfd4_job.py` runs `campaign` →
 writes `retained.csv`/`designs.zip`/`terminal.json` → worker publishes to the result bucket → My runs.
 
+**Where outputs and logs go (per run `<rid>`, Slurm job `<jobid>`):** three places, by design —
+- **Job log (the traceback when a run FAILs):** `~/.episcaf-pilot/inbox/<rid>/slurm-<jobid>.out` **on
+  the cluster**. The worker `sbatch`es with `cwd` = the run's inbox dir (`pilot_worker.py` ~L165), so
+  Slurm's default `slurm-%j.out` (stdout+stderr, `--open-mode=append`) lands there. The handoff job's
+  Python errors — e.g. a bad epitope/antigen — surface here. Don't know the `<rid>`? `find ~ -name
+  'slurm-<jobid>.out'`. (`sacct -j <jobid> -o State,ExitCode,Elapsed,MaxRSS` first tells crash vs OOM
+  vs timeout; `ExitCode 1:0` + tiny `Elapsed` = an early Python crash, read the log.)
+- **Engine artifacts (full + partial, even on failure):** `$WS/pilot/rfd4/<rid>/` on `/tgen_labs`
+  (`$WS=/tgen_labs/altin/alphafold3/workspace/episcaf_v2_bneff`). Holds `final_results.csv`,
+  `designs.zip`, `terminal.json`, `campaign.json`, `timings.json`, and (round loop)
+  `final_summary.csv` / `rounds_summary.csv` / `af2_selection_R<k>.csv`. `/tgen_labs` is **not** on the
+  login node — read it from an `srun … --pty bash` shell.
+- **What the platform serves (My runs / Results tab):** the result bucket `gs://episcaf-results-<projnum>/<rid>/`
+  — `terminal.json` (final, immutable), `status.json` (mutable, rewritten each worker poll:
+  submitted→queued→running), `designs.zip`, `retained.csv`. The worker copies the inbox files here;
+  the web app only ever reads this bucket.
+
 **Cancel a run:** results.html shows a **Cancel run** button on an in-flight Gemini run →
 `POST /pilot/runs/{rid}/cancel` → `cloud.cancel` drops a `cancel.json` marker in the request bucket
 (`inbox/<owner>/<rid>/`, the only bucket the web account can write). The data-mover worker reads it,
