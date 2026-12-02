@@ -206,7 +206,8 @@ def partial_diffusion_argv(spec_path: str, out_dir: str, num_replicates: int, no
     the same way.
 
     Interface confirmed against the RFD4-Proteina source + cookbook (docs/how-to/cookbook.md,
-    "Partial diffusion"; search/vanilla.resolve_partial_t): the noise knob is
+    "Partial diffusion"; search/vanilla.resolve_partial_t) AND validated end-to-end on a Gemini A100
+    (rfd4_partial_smoke.sbatch: a de-novo design re-noised into two children): the noise knob is
     `generation.args.partial_trajectory_fraction_steps` — John's noiseLevel, a FRACTION in (0, 1] of
     the trajectory to re-run (§1.3: 0.3 / 0.5 / 0.8; larger drifts further, 1.0 regenerates).
     """

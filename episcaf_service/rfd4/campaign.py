@@ -6,8 +6,9 @@ pass or `max_rounds` (§1.3). The seed/stop/dedupe decisions are the tested rfd4
 
 evaluate_design() is pure (structures in, metrics out) and unit-tested. run_campaign() adds the
 subprocess calls to rfd4-generate and the structure-prediction step, which only run on Gemini; the
-round loop itself is CPU-tested with those seams faked (tests/test_rfd4_round_loop.py). The one
-cluster-only unknown is generate.partial_diffusion_argv (confirm its CLI args on a Gemini smoke run).
+round loop itself is CPU-tested with those seams faked (tests/test_rfd4_round_loop.py), and the
+partial-diffusion generate call (generate.partial_diffusion_argv) is validated on a Gemini A100
+(gcloud/rfd4_partial_smoke.sbatch).
 
 Residue-numbering note (validate on first real run): the design CIF is 0-indexed (label_seq_id);
 ColabFold PDBs are 1-indexed, so af2_resnum = design_seq_id + af2_offset (default 1). Native residues

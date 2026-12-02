@@ -28,9 +28,10 @@ mkdir -p "$OUT"
 RFD4_REPO="$HOME/RFD4-Proteina"          # <-- set to your checkout
 source "$RFD4_REPO/.venv/bin/activate"
 cd "$RFD4_REPO"
-cat > "$OUT/smoke_binder.yaml" <<'YAML'
+# NOTE: `input:` must be ABSOLUTE — RFD4 resolves it relative to the spec file's dir ($OUT), not the repo.
+cat > "$OUT/smoke_binder.yaml" <<YAML
 binder:
-  input: docs/examples/inputs/5o45_cropped.cif.zst
+  input: $RFD4_REPO/docs/examples/inputs/5o45_cropped.cif.zst
   contig: "50-120, /0, A17-131"
   conditions: {C_CRDGRP: {1: [{select: "sel('A/*/*/[N,CA,C,O]')"}]},
                C_SEQ: {true: [{select: "sel('A')"}]}}

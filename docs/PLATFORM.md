@@ -212,9 +212,10 @@ Carried:
   noise 0.3/0.5/0.8, until `success_designs` pass or `max_rounds`; §1.3 dials in GenerationConfig;
   lineage columns `round`/`job_type`/`parent_id`/`partial_t` on the results CSV; per-round
   `rounds_summary.csv` + `af2_selection_R<k>.csv` and a per-campaign `final_summary.csv` in John's §6.2 /
-  Appendix-A shape; `tests/test_rfd4_round_loop.py`). **One remaining cluster-only unknown:** the
-  RFD4-Proteina partial-diffusion CLI args, isolated + flagged in `generate.partial_diffusion_argv` —
-  confirm on a Gemini smoke run (as the de-novo generate path was). §6 eval panel shows 9/24 epitopes only
-  pass *with* rounds; §6.1 is the 24-epitope validation set (8PWW: 70 passing, best composite 2.94), which
-  `final_summary.csv` is built to be diffed against.
+  Appendix-A shape; `tests/test_rfd4_round_loop.py`). The partial-diffusion generate call is
+  **validated end-to-end on a Gemini A100** (`generate.partial_diffusion_argv`: `inputs=<refine.yaml>`
+  with `input_as_annotated_cif: true` + `generation.args.partial_trajectory_fraction_steps=<noise>`;
+  smoke `gcloud/rfd4_partial_smoke.sbatch`). §6 eval panel shows 9/24 epitopes only pass *with* rounds;
+  §6.1 is the 24-epitope validation set (8PWW: 70 passing, best composite 2.94), which `final_summary.csv`
+  is built to be diffed against.
 - Optional: antigen upload > 103-residue epitope guardrails; AF3/Boltz predictor backends.
