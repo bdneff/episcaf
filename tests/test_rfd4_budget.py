@@ -74,7 +74,7 @@ def test_wave_at_least_one_job():
 
 def test_config_defaults():
     g = DEFAULT.generation
-    assert g.target_scaffolds == 32 and g.max_scaffolds == 128 and g.max_generation_tries == 128
+    assert g.target_scaffolds == 32 and g.max_scaffolds == 128 and g.max_generation_tries == 256
     assert DEFAULT.predictor.fold_workers == 1
 
 

@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Batch submit · episcaf</title>
+<script src="pilot.js"></script>
+<link rel="stylesheet" href="site.css">
+<style>
+.page{max-width:860px;margin:0 auto}
+p{margin:9px 0}
+hr{border:0;border-top:1px solid #cccccc;margin:16px 0}
+.help{font-weight:normal;color:#666666;font-size:12px}
+.note{font-size:12.5px;color:#555555;background:#f6f6f6;border:1px solid #dddddd;padding:8px 11px;margin:10px 0}
+.note b{color:#1a1a1a}
+code{font-family:"Courier New",Courier,monospace;font-size:12px;background:#f0f0f0;padding:0 3px}
+.tcard{border:1px solid #d5deea;background:#fbfcfe;margin:14px 0}
+.tcard-h{font-size:12px;font-weight:bold;letter-spacing:.03em;text-transform:uppercase;color:#296DC0;background:#eef3f9;border-bottom:1px solid #d5deea;padding:7px 12px}
+.tcard-b{padding:13px 12px}
+.field{margin:11px 0}
+.field > label{display:block;font-weight:bold;margin-bottom:4px}
+textarea{width:100%;box-sizing:border-box;font-family:"Courier New",Courier,monospace;font-size:12.5px;line-height:1.6;padding:8px 10px;border:1px solid #999999;background:#ffffff;color:#1a1a1a;resize:vertical}
+input[type=number]{width:66px;font:inherit;font-size:13px;padding:3px 5px;border:1px solid #999999;background:#fff;color:#1a1a1a}
+input[type=password]{font:inherit;font-size:13px;padding:3px 5px;border:1px solid #999}
+.actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0 2px}
+.parsecount{font-size:12px;color:#555}
+.tablewrap{overflow-x:auto;margin-top:10px}
+table{border-collapse:collapse;font-size:13px;width:100%}
+th,td{border:1px solid #cccccc;padding:4px 10px;text-align:left;vertical-align:top}
+th{background:#eeeeee;font-size:11.5px;font-weight:bold;white-space:nowrap}
+td.epi{font-family:"Courier New",Courier,monospace;font-size:12px}
+td.st{white-space:normal}
+.st.pass{color:#0a7a2f;font-weight:bold} .st.fail{color:#a00000} .st.work{color:#1b4a86}
+#summary{font-size:13px;font-weight:bold;color:#1b4a86;margin-top:10px;min-height:1.2em}
+.foot{font-size:12px;color:#666666;line-height:1.6;margin-top:22px}
+.foot b{color:#444444}
+</style>
+</head>
+<body>
+<div class="banner"><div class="banner-inner">
+  <div class="brand">
+    <svg class="blogo" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+      <path d="M5 31 C 13 13, 21 13, 25 24 C 28 32, 33 33, 39 15" stroke="#dce8f7" stroke-width="3.2" stroke-linecap="round" fill="none"/>
+      <circle cx="25" cy="20" r="4.4" fill="#e5543f"/>
+    </svg>
+    <div class="wm"><div class="name">episcaf</div><div class="tag">Epitope Scaffolder</div></div>
+  </div>
+  <svg class="motif" viewBox="0 0 170 46" fill="none" aria-hidden="true">
+    <path d="M6 23 C 20 9, 28 9, 36 23 C 44 37, 52 37, 60 23 C 68 9, 76 9, 84 23 C 92 37, 100 37, 108 23 C 116 9, 124 9, 132 23 C 140 37, 148 37, 156 23" stroke="#bcd6f2" stroke-width="3.4" stroke-linecap="round" fill="none"/>
+    <circle cx="84" cy="16" r="5" fill="#e5543f"/>
+    <circle cx="60" cy="23" r="3" fill="#ffffff" opacity=".85"/>
+    <circle cx="108" cy="23" r="3" fill="#ffffff" opacity=".85"/>
+  </svg>
+</div></div>
+<div class="nav"><div class="nav-inner">
+  <a href="home.html">Home</a>
+  <a href="methods.html">Docs</a>
+  <a href="pipeline.html">Pipeline</a>
+  <a href="results.html">Results</a>
+  <a href="batch.html" class="on">Batch</a>
+</div></div>
+<div class="page">
+  <h1>Batch submit</h1>
+  <p class="lede">Paste a list of epitopes, one per line, and launch a design run for each. Every row
+  becomes its own run on Gemini — RFD4 generates scaffolds, the structure-prediction step scores them,
+  and designs come back ranked by composite in <a href="results.html">Results</a>.</p>
+
+  <p id="originhint" class="note" hidden><b>Submitting needs the pilot origin.</b> Open this page on the
+  Cloud Run service, not the static mirror — the <code>/pilot</code> endpoints are not on GitHub Pages.</p>
+
+  <hr>
+
+  <section class="tcard">
+    <div class="tcard-h">Sign in</div>
+    <div class="tcard-b">
+      <form id="signin" style="margin:0"><label style="font-weight:bold;margin-right:6px">Tester token
+        <input id="token" type="password" autocomplete="off" style="margin-left:4px"></label>
+        <button type="submit" class="btn-secondary">Sign in</button>
+        <button type="button" id="signout" class="btn-secondary" hidden>Sign out</button></form>
+      <p id="authmsg" class="help" role="status" style="margin:7px 0 0"></p>
+    </div>
+  </section>
+
+  <section class="tcard">
+    <div class="tcard-h">Manifest</div>
+    <div class="tcard-b">
+      <div class="field">
+        <label for="manifest">One epitope per line: <code>PDB_CODE&nbsp;&nbsp;CHAIN:START-END[;CHAIN:START-END…]</code></label>
+        <p class="help" style="margin:0 0 6px">The structure is fetched from RCSB by code. Separate the code
+        from the epitope with a space or comma. Blank lines and lines starting with <code>#</code> are
+        ignored. A single residue is written <code>O:79</code> or <code>O:79-79</code>.</p>
+        <textarea id="manifest" rows="10" spellcheck="false" placeholder="# code    epitope islands
+8PWW    A:205-216;A:278-292
+5SY8    O:79-79;O:118-131"></textarea>
+      </div>
+      <div class="field" style="margin-bottom:4px">
+        <label for="nscaf" style="display:inline-block;margin-right:7px">Scaffolds per epitope</label>
+        <input id="nscaf" type="number" min="1" max="128" step="1" value="128">
+        <span class="help" style="display:inline;margin-left:7px">designs folded &amp; scored per epitope &middot; max 128</span>
+      </div>
+      <div class="actions">
+        <button id="submitFirst" class="btn-secondary" disabled>Submit first row only</button>
+        <button id="submitAll" class="btn-primary" disabled>Submit all</button>
+        <span id="parsecount" class="parsecount"></span>
+      </div>
+      <p class="help" style="margin:4px 0 0">Tip: fire the first row alone, confirm the run appears in
+      Results and its cluster job lands, then submit the rest.</p>
+    </div>
+  </section>
+
+  <div id="summary" role="status"></div>
+  <div class="tablewrap" id="tablewrap" hidden>
+    <table>
+      <thead><tr><th>#</th><th>Code</th><th>Epitope</th><th>Status</th><th>Run</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <p class="foot"><b>How it runs.</b> Each row posts one review and one launch to the pilot, exactly as the
+  single-epitope <a href="scaffold.html">scaffold</a> page does, so the rows run as independent cluster
+  jobs and appear as separate runs. A multi-chain epitope sends islands across chains; the clash
+  pre-filter uses the bound antibody when the complex carries one.</p>
+</div>
+
+<script>
+"use strict";
+var signedIn = false, inFlight = false;
+const $ = id => document.getElementById(id);
+const ISLAND = /^[A-Za-z0-9]+:-?\d+(?:--?\d+)?$/;
+
+function scaffoldsPerEpitope(){
+  return Math.max(1, Math.min(128, parseInt($("nscaf").value, 10) || 32));
+}
+
+// Parse the manifest into rows. Each row: {raw, code, epi, islands, chain, regions} or {raw, code?, error}.
+function parseManifest(text){
+  const rows = [];
+  text.split(/\r?\n/).forEach(line => {
+    const t = line.trim();
+    if(!t || t.startsWith("#")) return;
+    const m = t.match(/^(\S+?)[\s,]+(.+)$/);
+    if(!m){ rows.push({raw:t, error:"Expected: CODE  CHAIN:START-END[;…]"}); return; }
+    const code = m[1].replace(/[^A-Za-z0-9_]/g, "").toUpperCase();
+    const epi = m[2].trim().replace(/\s+/g, "");
+    const islands = epi.split(";").map(s => s.trim()).filter(Boolean);
+    if(!code){ rows.push({raw:t, error:"Missing PDB code"}); return; }
+    if(!islands.length){ rows.push({raw:t, code, error:"No epitope islands"}); return; }
+    const bad = islands.filter(is => !ISLAND.test(is));
+    if(bad.length){ rows.push({raw:t, code, epi, error:"Bad island(s): " + bad.join(", ")}); return; }
+    rows.push({raw:t, code, epi, islands, chain:islands[0].split(":")[0], regions:islands});
+  });
+  return rows;
+}
+
+let currentRows = [];
+function renderTable(rows){
+  currentRows = rows;
+  const body = $("rows");
+  body.innerHTML = "";
+  rows.forEach((row, i) => {
+    const tr = document.createElement("tr");
+    const num = document.createElement("td"); num.textContent = String(i + 1);
+    const code = document.createElement("td"); code.textContent = row.code || "—";
+    const epi = document.createElement("td"); epi.className = "epi"; epi.textContent = row.epi || row.raw;
+    const st = document.createElement("td"); st.className = "st";
+    const link = document.createElement("td");
+    if(row.error){ st.textContent = row.error; st.className = "st fail"; }
+    else{ st.textContent = "ready"; }
+    tr.append(num, code, epi, st, link);
+    body.appendChild(tr);
+    row._st = st; row._link = link;
+  });
+  $("tablewrap").hidden = rows.length === 0;
+}
+
+function setStatus(row, text, cls, runId){
+  if(row._st){ row._st.textContent = text; row._st.className = "st " + (cls || ""); }
+  if(runId && row._link){
+    row._link.innerHTML = "";
+    const a = document.createElement("a");
+    a.href = "results.html?run=" + encodeURIComponent(runId);
+    a.textContent = "view run";
+    row._link.appendChild(a);
+  }
+}
+
+function refreshParse(){
+  const rows = parseManifest($("manifest").value);
+  renderTable(rows);
+  const valid = rows.filter(r => !r.error).length;
+  $("parsecount").textContent = rows.length
+    ? rows.length + " row" + (rows.length === 1 ? "" : "s") + " · " + valid + " valid"
+    : "";
+  updateButtons();
+}
+
+function updateButtons(){
+  const valid = currentRows.filter(r => !r.error).length;
+  const ready = signedIn && valid > 0 && !inFlight;
+  $("submitAll").disabled = !ready;
+  $("submitFirst").disabled = !ready;
+}
+
+function setInFlight(on){ inFlight = on; updateButtons(); $("manifest").disabled = on; $("nscaf").disabled = on; }
+
+// Fetch the structure from RCSB (public, no credentials), then review + launch one run.
+async function submitRow(row){
+  setStatus(row, "fetching from RCSB…", "work");
+  let pdbText;
+  try{
+    const r = await fetch("https://files.rcsb.org/download/" + encodeURIComponent(row.code) + ".pdb", {cache:"no-store"});
+    if(!r.ok) throw new Error(r.status === 404
+      ? "no PDB file at RCSB (large or extended entry — upload it manually)"
+      : "RCSB returned " + r.status);
+    pdbText = await r.text();
+    if(!pdbText || pdbText.length < 160 || !/(^|\n)ATOM  /.test(pdbText))
+      throw new Error("RCSB did not return a PDB with atoms");
+  }catch(e){
+    setStatus(row, "failed: " + (e.message || "RCSB fetch failed"), "fail");
+    return false;
+  }
+  setStatus(row, "submitting…", "work");
+  try{
+    const body = JSON.stringify({
+      filename: row.code + ".pdb", chain: row.chain, regions: row.regions,
+      structure: pdbText, route: "antibody", num_scaffolds: scaffoldsPerEpitope()
+    });
+    const plan = await (await pilotRequest("reviews", {method:"POST", headers:{"Content-Type":"application/json"}, body})).json();
+    if(!plan || !plan.id) throw new Error("no run id returned");
+    const run = await (await pilotRequest("runs/" + plan.id, {method:"POST"})).json();
+    setStatus(row, "queued ✓", "pass", (run && run.id) || plan.id);
+    return true;
+  }catch(e){
+    setStatus(row, "failed: " + (e.message || "submission failed"), "fail");
+    return false;
+  }
+}
+
+async function runBatch(firstOnly){
+  if(!currentRows.length) refreshParse();
+  const valid = currentRows.filter(r => !r.error);
+  if(!valid.length){ $("summary").textContent = "Nothing to submit — fix the manifest first."; return; }
+  // Skip rows already queued (so firing the canary then "Submit all" never double-submits row 1).
+  const pending = valid.filter(r => !r._done);
+  const targets = firstOnly ? pending.slice(0, 1) : pending;
+  if(!targets.length){ $("summary").textContent = "All valid rows are already submitted."; return; }
+  setInFlight(true);
+  $("summary").textContent = "Submitting " + targets.length + " run" + (targets.length === 1 ? "" : "s") + "…";
+  let ok = 0, fail = 0;
+  for(const row of targets){
+    if(await submitRow(row)){ row._done = true; ok++; } else fail++;
+  }
+  setInFlight(false);
+  const already = valid.filter(r => r._done).length - ok;
+  $("summary").textContent = "Done — " + ok + " queued, " + fail + " failed"
+    + (firstOnly ? " (first row only)." : ".")
+    + (already > 0 ? " " + already + " already submitted earlier." : "")
+    + (ok ? " See them in Results." : "");
+}
+
+$("manifest").addEventListener("input", refreshParse);
+$("submitFirst").addEventListener("click", () => runBatch(true));
+$("submitAll").addEventListener("click", () => runBatch(false));
+
+// Sign-in via the shared helper. onRuns = signed in; onSignedOut = show the form.
+const refresh = (typeof pilotSession !== "undefined")
+  ? pilotSession(runs => { signedIn = true; $("authmsg").textContent = "Signed in · " + runs.length + " run" + (runs.length === 1 ? "" : "s") + " in history."; updateButtons(); },
+                 () => { signedIn = false; updateButtons(); })
+  : null;
+if(refresh) refresh();
+
+// Hint when the backend is absent (e.g. the static mirror).
+fetch("/health", {cache:"no-store"}).then(r => r.json()).then(d => {
+  if(!d || d.service !== "episcaf") $("originhint").hidden = false;
+}).catch(() => { $("originhint").hidden = false; });
+
+refreshParse();
+</script>
+</body>
+</html>

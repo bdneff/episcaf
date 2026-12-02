@@ -56,13 +56,45 @@ def record_blob(owner, rid):
     return store().blob(f"runs/{owner}/{rid}")
 
 
+def _rfd4_review_plan(s):
+    """The review-UI plan. For the hosted RFD4 engine this plan is COSMETIC -- handoff_rfd4_job
+    re-derives the epitope from `regions` and rfd4.campaign.run_campaign validates for real, handling
+    multi-chain epitopes natively via its compact-input path. The growPatch-era planner, though, only
+    knows how to preview a single-chain epitope that fits its length-103 contig, so it 422s on a
+    perfectly valid multi-chain or large epitope (e.g. John's 10OP/11HK/3GJF/8QP6/8UDZ benchmark
+    cases). We keep the rich plan when the planner can build it, but fall back to a minimal plan rather
+    than block the run -- after re-checking the parts that still matter (region grammar, left<=right,
+    distinctness), so genuinely malformed input is still rejected."""
+    try:
+        return pilot.prepare(s, trials=ATTEMPTS)   # full cosmetic plan when the planner can build it
+    except HTTPException as exc:
+        if exc.status_code != 422:
+            raise
+        from episcaf_pipeline import build_growpatch_designs as BGD
+        if len(set(s.regions)) != len(s.regions):
+            raise HTTPException(422, "Select one or more distinct epitope regions.") from exc
+        try:
+            for region in s.regions:
+                islands = BGD.parse_epitope(region)            # raises ValueError on bad grammar
+                if not islands or any(left > right for _c, left, right in islands):
+                    raise ValueError("reversed or empty island range")
+        except ValueError as bad:
+            # grammar is genuinely malformed -> still a 422 (keep the input sanity the planner gave us)
+            raise HTTPException(422, "Each region must be valid epitope islands, "
+                                     "e.g. A:205-216;A:278-292.") from bad
+        # Grammar is sound; the planner's only objection was multi-chain or scaffold-fit, which the
+        # hosted engine handles. Proceed with a minimal cosmetic plan (same keys the response needs).
+        return dict(filename=s.filename, chain=s.chain, regions=list(s.regions), rounds=1,
+                    partial_diffusion=False, trials_per_candidate=ATTEMPTS, contigs=[], total=0)
+
+
 def review(s, owner):
     # RFD4 epitope-scaffolding: any antigen + epitope islands becomes a real Gemini run. The worker
     # fires handoff_rfd4.sbatch -> the campaign engine.
     if not s.regions:
         raise HTTPException(422, "Select at least one epitope region.")
     rid = uuid.uuid4().hex
-    plan = pilot.prepare(s, trials=ATTEMPTS)   # cosmetic (shown in the UI); the engine ignores it
+    plan = _rfd4_review_plan(s)   # cosmetic (shown in the UI); the engine re-derives + validates for real
     record = dict(id=rid, filename=s.filename, chain=s.chain, route=s.route, regions=s.regions,
                   stage="review", submitted=None, updated=None, job_id=None, reason=None,
                   completed=None, estimated_start=None, backend="manual-gemini", workflow=RFD4_WORKFLOW,

@@ -8,7 +8,10 @@
 #SBATCH --gres=gpu:4            # gpu-a100 nodes have 4 A100s; fold 4 designs at once (dial to gpu:1 if queueing)
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=64G
-#SBATCH --time=02:00:00         # <=2h -> axshort QOS; raise + set the right QOS for large campaigns
+#SBATCH --time=12:00:00         # multi-round campaigns (up to 5 rounds x up to af2_cap_per_round folds)
+                                # blow past 2h -> the single-pass default SIGKILLed the multi-round
+                                # passers. >2h leaves axshort: SET THE MATCHING QOS for your account
+                                # (e.g. #SBATCH --qos=<longer-tier>), or the job is rejected/mis-queued.
 #SBATCH --no-requeue
 #SBATCH --open-mode=append
 set -euo pipefail
