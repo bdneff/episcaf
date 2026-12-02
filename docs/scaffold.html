@@ -167,18 +167,11 @@ code{font-family:"Courier New",Courier,monospace;font-size:12px;background:#f0f0
     </div>
     <div class="tcard-b">
       <div class="tcol">
-        <select id="target" aria-label="Target structure">
-          <optgroup label="example complexes">
-            <option value="8PWW">8PWW &mdash; PfRH5 / scFv MAD8-151</option>
-            <option value="7OX3">7OX3 &mdash; hIL-9 / Fab 6D3</option>
-            <option value="5FHX">5FHX &mdash; IL-4 / CODV Fab</option>
-            <option value="8VDL">8VDL &mdash; PfEMP1 / Fab (EPCR epitope)</option>
-          </optgroup>
-        </select>
-        <div class="help" id="targethint"></div>
-        <div class="field" style="margin-top:7px"><label for="pdbfile">Upload a PDB or mmCIF file</label>
+        <div class="field"><label for="pdbfile" style="font-weight:600">Upload a PDB or mmCIF file</label>
           <input type="file" id="pdbfile" accept=".pdb,.ent,.cif,.mmcif,chemical/x-pdb,chemical/x-cif,text/plain,application/octet-stream"></div>
-        <div class="help" id="uploadnote">Uploads are inspected by the episcaf service when you open this page there. You can also select residues in the sequence viewer.</div>
+        <select id="target" aria-label="Loaded structure" hidden></select>
+        <div class="help" id="targethint"></div>
+        <div class="help" id="uploadnote">Upload an antibody&ndash;antigen complex (or a lone antigen) to scaffold its epitope. The file is analyzed to detect the epitope; you can also mark residues in the sequence viewer below.</div>
       </div>
       <div class="cpreview">
         <div class="cvwrap">
@@ -311,7 +304,7 @@ const fmt=n=>n.toLocaleString("en-US");
 function hash(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
 function rng(seed){let s=seed>>>0;return()=>{s=(s*1664525+1013904223)>>>0;return s/4294967296;};}
 
-const state={target:"8PWW",epi:"antibody",predictor:"discotope3",n:20,runtime:60,strategy:"logistic",mode:"threshold",
+const state={target:"__upload",epi:"antibody",predictor:"discotope3",n:20,runtime:60,strategy:"logistic",mode:"threshold",
   rfd3n:8,helix:0,ipd:false,ipdrounds:4,prefilter:true,keepfrac:0.5,mpnnn:8};
 
 /* the job model — one place; swap for a fetch() to go live */
@@ -444,7 +437,8 @@ const CFG={
 };
 const GREY="#9aa3ad", BLUE="#2b47d6", RED="#c0392b";
 let cviewer=null;
-function showLoading(msg){const s=$("#cstatus");if(!s)return;$("#cstatustx").textContent=msg||"Loading structure…";s.classList.remove("err");s.classList.add("show");}
+function showLoading(msg){const s=$("#cstatus");if(!s)return;const sp=s.querySelector(".spin");if(sp)sp.style.display="";$("#cstatustx").textContent=msg||"Loading structure…";s.classList.remove("err");s.classList.add("show");}
+function showPrompt(msg){const s=$("#cstatus");if(!s)return;const sp=s.querySelector(".spin");if(sp)sp.style.display="none";$("#cstatustx").textContent=msg;s.classList.remove("err");s.classList.add("show");}
 function hideLoading(){const s=$("#cstatus");if(s)s.classList.remove("show");}
 function showViewerError(msg){const s=$("#cstatus");if(!s)return;$("#cstatustx").textContent=msg;s.classList.add("err","show");}
 function webglOK(){try{const c=document.createElement("canvas");return !!(window.WebGLRenderingContext&&(c.getContext("webgl")||c.getContext("experimental-webgl")));}catch(e){return false;}}
@@ -452,6 +446,7 @@ function sw(c){return '<span class="sw" style="background:'+c+'"></span>';}
 function updateCaption(){
   const leg=document.getElementById("clegend"), vn=document.getElementById("vnote");
   const name=(DESCS[state.target]||state.target);
+  if(state.target==="__upload" && !uploadText){ if(leg)leg.innerHTML=""; if(vn)vn.textContent="Upload a structure to begin."; return; }
   if(state.target==="__upload" && !uploadDetected){
     leg.innerHTML=sw(GREY)+" uploaded structure";
     vn.textContent=name+" — epitope not detected; connect the local service to detect it";
@@ -499,7 +494,11 @@ let panelDirty=true;   // build the chain-selection panel on the first render to
 let _pdbCache={};
 function loadComplex(){
   if(!cviewer){useImgFallback();return;}
-  if(state.target==="__upload"){ if(uploadText){showLoading("Rendering structure…");renderPDB(uploadText, uploadFmt);} return; }
+  if(state.target==="__upload"){
+    if(uploadText){showLoading("Rendering structure…");renderPDB(uploadText, uploadFmt);}
+    else{ if(cviewer){try{cviewer.clear();cviewer.render();}catch(e){}} showPrompt("Upload a PDB or mmCIF file to begin."); updateCaption(); }
+    return;
+  }
   const file = "pdb/"+state.target+".pdb";
   if(_pdbCache[file]){showLoading("Rendering structure…");renderPDB(_pdbCache[file]);return;}
   showLoading("Loading structure…");
