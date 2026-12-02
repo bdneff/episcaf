@@ -97,6 +97,17 @@ Surface it as a checkbox on the submit pages ("Refine with partial-diffusion rou
 request into the engine config. It doubles as a per-click cost control: cheap single-pass default,
 refinement opt-in.
 
+**One budget instead of many dials.** When refinement is on, the controller takes a single input — a
+**max GPU-hour budget** — and spends it adaptively, instead of making the user set `max_rounds`,
+`success_designs`, wave counts, and the noise schedule by hand. The user says how much compute a
+campaign is worth; the controller decides how to spend it (how many rounds, how wide each generation
+wave) and stops once the next round's estimated cost won't fit in what's left. It already accumulates
+per-stage wall-clock × GPUs for the weighted-hours metric (`final_summary.csv`, John §6.2), so the
+budget is just a third stop condition in `should_stop`, alongside the existing `success_designs`-reached
+and `max_rounds` caps: before launching a round's gen + fold, estimate its cost from the rounds so far
+and stop if it would blow the budget. Single-pass ignores the budget — round 1 is bounded already.
+Surface it next to the refinement checkbox as a "max GPU-hours" field with a sensible default.
+
 ## Stage contracts (state in the run dir `$WS/pilot/rfd4/<rid>/`)
 
 1. **Controller** — CPU job (or the data-mover worker, extended). Owns `campaign.json` (round, pool,
