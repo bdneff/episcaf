@@ -26,6 +26,9 @@ export EPISCAF_RFD4_CMD="rfd4-generate"
 # carry through to the gpu-a100 generation/fold tasks with no per-child env setup. $HOME and $TGEN are
 # shared (NFS/tgen_labs) so the venv + weights resolve on the gpu nodes too.
 export EPISCAF_EXECUTION="slurm"
+# Child fold-array tasks run `python -m episcaf_service.rfd4.fold_task` with a different cwd (they
+# inherit this env, not this cwd), so put the engine checkout on PYTHONPATH for them to import it.
+export PYTHONPATH="$HOME/episcaf-advisor:${PYTHONPATH:-}"
 
 cd "$HOME/episcaf-advisor"
 exec python -m episcaf_service.handoff_rfd4_job
