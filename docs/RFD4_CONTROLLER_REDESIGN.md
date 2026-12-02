@@ -97,16 +97,34 @@ Surface it as a checkbox on the submit pages ("Refine with partial-diffusion rou
 request into the engine config. It doubles as a per-click cost control: cheap single-pass default,
 refinement opt-in.
 
-**One budget instead of many dials.** When refinement is on, the controller takes a single input — a
-**max GPU-hour budget** — and spends it adaptively, instead of making the user set `max_rounds`,
-`success_designs`, wave counts, and the noise schedule by hand. The user says how much compute a
-campaign is worth; the controller decides how to spend it (how many rounds, how wide each generation
-wave) and stops once the next round's estimated cost won't fit in what's left. It already accumulates
-per-stage wall-clock × GPUs for the weighted-hours metric (`final_summary.csv`, John §6.2), so the
-budget is just a third stop condition in `should_stop`, alongside the existing `success_designs`-reached
-and `max_rounds` caps: before launching a round's gen + fold, estimate its cost from the rounds so far
-and stop if it would blow the budget. Single-pass ignores the budget — round 1 is bounded already.
-Surface it next to the refinement checkbox as a "max GPU-hours" field with a sensible default.
+**Two knobs, stop on whichever trips first (Brandon, 2026-12-02).** Refinement is governed by two user
+inputs, not a pile of protocol dials:
+
+1. a **resource cap** — a ceiling on how much the campaign may spend; and
+2. a **target scaffold count** — how many *passing* designs (clearing `success_composite`) the user wants.
+
+The controller runs rounds until it hits either one, then exits with the best designs so far.
+`max_rounds` stays as an internal safety net, not a user-facing dial.
+
+The resource cap can be expressed two ways, and they are nearly the same dial: folding is ~95% of the
+GPU work (Phase-0 measurement) and our scaffolds are a fixed 103 residues, so each fold costs about the
+same.
+
+- **max folds** — a count of the most expensive step. Concrete and predictable, maps straight to the
+  fold-array width, and because per-fold cost is near-constant it is an almost-linear proxy for
+  GPU-hours. The better default to show a user ("fold up to N designs").
+- **max GPU-hours** — the same ceiling in universal but fuzzier units, for when a hard compute budget
+  is what matters.
+
+The cap is a **soft ceiling**: round 1 always completes (we need it to measure cost and to have
+anything to return), so a cap below one round's cost is clamped up with a warning at submit rather than
+silently returning nothing. From round 2 on the controller estimates the next round's cost from the
+rounds it has already run on *this* target (the weighted-hours accounting in `final_summary.csv`,
+John §6.2) and stops before launching a round that will not fit — difficulty is read off the campaign's
+own round 1, never a cross-epitope prior (per-design GPU cost varies by epitope/antigen: harder targets
+reject more backbones at the clash gate and burn more generation waves per surviving design). Both caps
+are `should_stop` conditions beside the existing `success_designs`-reached check; single-pass ignores
+them (round 1 is bounded already).
 
 ## Stage contracts (state in the run dir `$WS/pilot/rfd4/<rid>/`)
 
