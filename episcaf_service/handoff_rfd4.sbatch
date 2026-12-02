@@ -10,8 +10,9 @@
 #SBATCH --mem=64G
 #SBATCH --time=12:00:00         # multi-round campaigns (up to 5 rounds x up to af2_cap_per_round folds)
                                 # blow past 2h -> the single-pass default SIGKILLed the multi-round
-                                # passers. >2h leaves axshort: SET THE MATCHING QOS for your account
-                                # (e.g. #SBATCH --qos=<longer-tier>), or the job is rejected/mis-queued.
+                                # passers. >2h leaves the axshort QOS; SLURM should auto-route to the
+                                # normal QOS by walltime (as it auto-assigns axshort for <=2h). Only if
+                                # a submission is REJECTED for QOS/walltime, add: #SBATCH --qos=<longer-tier>
 #SBATCH --no-requeue
 #SBATCH --open-mode=append
 set -euo pipefail
