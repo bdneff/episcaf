@@ -91,6 +91,14 @@ tmp/
 !data/**/*.fasta
 !data/**/*.pdb
 
+# ---- secrets: the GitHub repo is PUBLIC — never commit keys / tokens / env ----
+sa-key.json
+*sa-key*.json
+*service-account*.json
+*.pem
+worker.env
+.episcaf-pilot/
+
 # macOS
 .DS_Store
 scratch_figs/

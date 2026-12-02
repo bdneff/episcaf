@@ -89,6 +89,8 @@ td.st{white-space:normal}
         <p class="help" style="margin:0 0 6px">The structure is fetched from RCSB by code. Separate the code
         from the epitope with a space or comma. Blank lines and lines starting with <code>#</code> are
         ignored. A single residue is written <code>O:79</code> or <code>O:79-79</code>.</p>
+        <p class="help" style="margin:0 0 6px">Or load a text file instead of pasting:
+        <input type="file" id="manifestfile" accept=".txt,.csv,.tsv,text/plain"></p>
         <textarea id="manifest" rows="10" spellcheck="false" placeholder="# code    epitope islands
 8PWW    A:205-216;A:278-292
 5SY8    O:79-79;O:118-131"></textarea>
@@ -259,6 +261,13 @@ async function runBatch(firstOnly){
 }
 
 $("manifest").addEventListener("input", refreshParse);
+const _mf = $("manifestfile");
+if(_mf) _mf.addEventListener("change", e => {
+  const f = e.target.files[0]; if(!f) return;
+  const rd = new FileReader();
+  rd.onload = () => { $("manifest").value = String(rd.result || ""); refreshParse(); };
+  rd.readAsText(f);
+});
 $("submitFirst").addEventListener("click", () => runBatch(true));
 $("submitAll").addEventListener("click", () => runBatch(false));
 
