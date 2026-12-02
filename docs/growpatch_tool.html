@@ -657,8 +657,7 @@ async function checkService(){
     $("pilot-auth").hidden=!privatePilot;
     $("nscafwrap").hidden=!privatePilot;
     if(privatePilot){
-      $("runsnav").textContent="My runs";
-      $("runsnav").href="results.html#myruns";
+      $("runsnav").href="results.html#myruns";   // deep-link to the run list, but keep the tab label "Results" to match every other page
     }
     $("launch").hidden=!privatePilot;
     if(privatePilot) await refreshSession();
