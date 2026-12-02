@@ -400,7 +400,18 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
         except Exception:
             aom_mod = aom_target = None
 
-    compact = gen.compact_input if gen.compact_input is not None else topology.needs_compact_input(islands)
+    # Feed RFD4 ONLY the epitope residues whenever the structure carries anything beyond the epitope's
+    # own chain(s) — antibody, extra antigen chains, ligands. The old gate looked only at the epitope
+    # (multi-chain / high resnum), so a single-chain epitope inside an antibody complex fell through to
+    # the whole-complex branch and handed RFD4 the Fab; one malformed antibody atom then crashed
+    # generation before the contig ever cropped (e.g. 4XAK: ILE H52 atom 'CG', which ILE doesn't have).
+    # Extracting just the motif is also what John's single-chain antigen input does, so it's the more
+    # comparable convention for every epitope, not only the multi-chain ones.
+    structure_chains = {a["chain"] for a in viewer.parse_pdb(antigen_path)}
+    epitope_chains = {i.chain for i in islands}
+    has_other_chains = bool(structure_chains - epitope_chains)
+    compact = (gen.compact_input if gen.compact_input is not None
+               else topology.needs_compact_input(islands) or has_other_chains)
     if compact:
         # multi-chain / high-resnum epitope -> feed RFD4 a single-chain, renumbered motif. Scoring still
         # uses the original native structure + epitope string (the motif map remaps by order).

@@ -199,7 +199,7 @@ button:hover{background:#21568f} button:disabled{background:#9bb6e6;border-color
       <div class="picklist" id="picklist" aria-label="selected candidates"></div>
       <div id="nscafwrap" hidden style="margin:6px 0 10px;font-size:13px">
         <label>Number of scaffolds
-          <input id="nscaf" type="number" min="1" max="128" step="1" value="32"
+          <input id="nscaf" type="number" min="1" max="320" step="1" value="32"
             style="width:64px;font:inherit;font-size:13px;padding:3px 5px;margin-left:4px"></label>
         <span style="color:#555;margin-left:7px">designs folded &amp; scored &middot; max 128</span>
       </div>
@@ -689,7 +689,7 @@ async function prepareReview(){
     if(privatePilot){
       // Gemini pilot: fan out one job per candidate. Each is an independent single-region run with its
       // own scaffold budget, so N candidates x M scaffolds submit as N separate runs in My runs.
-      const nscaf=Math.max(1,Math.min(128,parseInt($("nscaf").value,10)||32));
+      const nscaf=Math.max(1,Math.min(320,parseInt($("nscaf").value,10)||32));
       const ids=[];
       for(const region of regions){
         const body=JSON.stringify({filename:$("file").files[0].name,chain:state.D.chain,regions:[region],

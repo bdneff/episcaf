@@ -83,9 +83,10 @@ class GenerationConfig:
     # until N clash-free backbones exist, capped at `max_generation_tries` RFD4 designs. If fewer than N
     # pass within the cap, we fill up to N with the lowest-clash backbones so AF2 always runs on N.
     target_scaffolds: int = 32          # default N (user-chosen; folded by the structure-prediction step)
-    max_scaffolds: int = 128            # upper bound the UI allows for N (for now)
-    max_generation_tries: int = 256     # hard cap on RFD4 designs generated per run (cheap stage); headroom
-                                        # to find N clash-free survivors at the 128 scale before filling
+    max_scaffolds: int = 320            # upper bound the UI allows for N; 320 to run John's §6 ~300 scale
+    max_generation_tries: int = 1024    # hard cap on RFD4 designs generated per run. Generation is cheap
+                                        # (~4.8 s/design measured), so over-generate freely to find N
+                                        # clash-free survivors even on hard epitopes before filling.
 
     # Compact input (John §1.1/§2.1): feed RFD4 a single-chain antigen with the epitope residues alone,
     # renumbered from 1 with `compact_gap` between islands. None = auto (on for multi-chain / high-resnum

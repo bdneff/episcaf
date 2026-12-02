@@ -125,7 +125,7 @@ class RegionSelection(BaseModel):
 class Selection(RegionSelection):
     route: Literal["growpatch", "antibody"] = "growpatch"
     structure: str = Field(min_length=1)
-    num_scaffolds: int = Field(default=32, ge=1, le=128)   # N designs folded (AF2); UI knob, cap 128
+    num_scaffolds: int = Field(default=32, ge=1, le=320)   # N designs folded (AF2); UI knob, cap 320 (John §6 ~300 scale)
     batch_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")   # groups a multi-run batch submission in My runs
 
 
