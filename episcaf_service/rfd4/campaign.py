@@ -28,7 +28,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
 
-from episcaf_service.rfd4 import clash, generate, geom, read, rounds, score, timing, topology, viewer
+from episcaf_service.rfd4 import clash, fold, generate, geom, read, rounds, score, slurm, timing, topology, viewer
 from episcaf_service.rfd4.config import DEFAULT, EngineConfig
 
 
@@ -512,8 +512,59 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
         return _score_one(cand, _fold_one(cand, gpu))
 
     workers = max(1, cfg.predictor.fold_workers)
+    slurm_mode = cfg.execution.mode == "slurm"
+    child_jobs: list[str] = []          # child job ids submitted this run (for scancel on failure)
 
-    def _fold_all(selected):
+    def _run_generation(argv, label):
+        """Run one rfd4-generate wave. In-process: subprocess (today). Slurm: submit a gpu:1 child job
+        and block until it completes (the controller holds no GPU itself)."""
+        if slurm_mode:
+            jid = slurm.submit_generation(argv, str(out), cfg.execution, name=f"episcaf-gen-{out.name}")
+            child_jobs.append(jid)
+            if slurm.wait_one(jid, cfg.execution.poll_seconds) != "done":
+                raise RuntimeError(f"generation child job {jid} did not complete ({label})")
+        else:
+            subprocess.run(argv, check=True)
+
+    def _fold_all_slurm(selected, round_idx):
+        """Fold `selected` as a gpu:1 SLURM array — one task per chunk of designs, backfilling across the
+        cluster — then score on the controller (CPU). Tolerates missing folds: a failed task just drops
+        those designs (the gather re-reads whatever landed on disk)."""
+        ex = cfg.execution
+        n = len(selected)
+        chunk_dir = out / "fold_chunks" / f"round_{round_idx}"
+        chunk_dir.mkdir(parents=True, exist_ok=True)
+        chunks = [selected[i:i + ex.fold_chunk_size] for i in range(0, n, ex.fold_chunk_size)]
+        for i, chunk in enumerate(chunks):
+            (chunk_dir / f"chunk_{i}.json").write_text(json.dumps(
+                [{"design_id": c.design_id, "sequence": c.design.sequence} for c in chunk]))
+        af2_dir = out / "af2"
+        af2_dir.mkdir(parents=True, exist_ok=True)
+        _p(f"predicting structures 0/{n}")
+        jid = slurm.submit_fold_array(str(chunk_dir), str(af2_dir), len(chunks), ex, str(out),
+                                      name=f"episcaf-fold-{out.name}-r{round_idx}")
+        child_jobs.append(jid)
+        slurm.wait_array(jid, ex.poll_seconds,
+                         progress=lambda d: _p(f"predicting structures {min(d * ex.fold_chunk_size, n)}/{n}"))
+        results = []
+        for c in selected:                                  # gather: ingest + score each landed fold
+            od = af2_dir / f"{c.design_id}_af2"
+            try:
+                foldres = fold.ingest_af2(str(od), c.design_id)
+            except Exception:
+                continue                                    # missing/failed fold -> drop (tolerated)
+            detail = (timing.parse_colabfold_log(od / "log.txt")
+                      if (od / "log.txt").exists() else {"log_found": False})
+            rec.record("structure_prediction", float(detail.get("model_seconds") or 0.0),
+                       c.design_id, **detail)
+            results.append(_score_one(c, foldres))
+        return results
+
+    def _fold_all(selected, round_idx=0):
+        if not selected:
+            return []
+        if slurm_mode:
+            return _fold_all_slurm(selected, round_idx)
         return fold_selected(selected, _fold_score, workers, timing.visible_gpus())
 
     all_results: list[DesignResult] = []
@@ -531,13 +582,13 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
         wave_out = gen_out / f"round_1_wave_{wave}"
         argv = list(rfd4_cmd) + generate.generate_argv(str(spec_path), str(wave_out), batch)[1:]
         with rec.stage("generation", wave=wave, n_requested=batch):
-            subprocess.run(argv, check=True)
+            _run_generation(argv, f"round 1 wave {wave}")
         pool += _ingest(sorted(wave_out.glob("inference_samples/*/*_generated.cif")), 1, "denovo")
         wave += 1
 
     selected = select_scaffolds(pool, target_n)
     _write_selection(out, 1, selected)
-    r1 = _fold_all(selected)
+    r1 = _fold_all(selected, 1)
     all_results += r1
     round_rows.append(_round_summary_row(1, "denovo", pool, r1, cfg))
 
@@ -558,7 +609,7 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
             argv = list(rfd4_cmd) + generate.partial_diffusion_argv(
                 str(child_spec), str(child_out), gen.designs_per_job, noise)[1:]
             with rec.stage("generation", wave=f"r{round_idx}c{j}", n_requested=gen.designs_per_job):
-                subprocess.run(argv, check=True)
+                _run_generation(argv, f"round {round_idx} child {j}")
             cifs = sorted(child_out.glob("inference_samples/*/*_generated.cif"))
             children += _ingest(cifs, round_idx, "partial",
                                 parents=[seed.design_id] * len(cifs), noise=[noise] * len(cifs))
@@ -567,7 +618,7 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
         unique = rounds.dedupe_children([c for c in children if c.ca is not None], kept, cfg)
         selected = select_scaffolds(unique, min(gen.af2_cap_per_round, max(len(unique), 1)))
         _write_selection(out, round_idx, selected)
-        rk = _fold_all(selected)
+        rk = _fold_all(selected, round_idx)
         all_results += rk
         round_rows.append(_round_summary_row(round_idx, "partial", unique, rk, cfg))
 

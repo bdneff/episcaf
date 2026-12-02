@@ -1,7 +1,10 @@
 # RFD4 controller redesign — decoupled generation / fold-array / gather
 
-_Status: **PLANNED**, deferred until the 24-epitope §6 benchmark finishes. Do not change the engine
-mid-run — the queued jobs must execute on the same code as the ones already folding. Written 2026-12-02._
+_Status: **BUILT (`mode="slurm"`), pending a live Gemini run.** The queued benchmark jobs were
+cancelled (see below) to resubmit at John's ~300 scale under this controller. Phases A+B implemented:
+CPU controller `handoff_rfd4_controller.sbatch` → child gpu:1 generation + gpu:1 fold array
+(`rfd4/slurm.py`, `rfd4/fold_task.py`), unit-tested without a cluster. Remaining: end-to-end Gemini
+validation, `fold_chunk_size` tuning, MSA-locality check (Phase C). Written 2026-12-02._
 
 ## Why
 

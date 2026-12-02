@@ -80,8 +80,9 @@ class GenerationConfig:
     # --- scaffold budget (the user-facing knob) ---
     # The user asks for N scaffolds to carry into the structure-prediction step (AF2, ~95% of cost).
     # RFD4 generation is cheap, so backbone-clashing designs are NOT counted against N: we over-generate
-    # until N clash-free backbones exist, capped at `max_generation_tries` RFD4 designs. If fewer than N
-    # pass within the cap, we fill up to N with the lowest-clash backbones so AF2 always runs on N.
+    # until N clash-free backbones exist, capped at `max_generation_tries` RFD4 designs. Only clash-free
+    # backbones are folded — if fewer than N pass within the cap, we fold just those (never pad AF2 with
+    # clashing backbones; a clashing backbone is a wasted fold).
     target_scaffolds: int = 32          # default N (user-chosen; folded by the structure-prediction step)
     max_scaffolds: int = 320            # upper bound the UI allows for N; 320 to run John's §6 ~300 scale
     max_generation_tries: int = 1024    # hard cap on RFD4 designs generated per run. Generation is cheap
@@ -116,6 +117,32 @@ class PredictorConfig:
     fold_workers: int = 1
 
 
+# --- execution topology (how the round loop's GPU work runs). "inprocess" = today's behavior: one job
+# does generation + folding + scoring in-process (and folds concurrently across fold_workers GPUs).
+# "slurm" = the controller: this process runs on a CPU slot and delegates GPU work to short child jobs
+# it submits and polls — a gpu:1 generation job per wave, then a gpu:1 FOLD ARRAY (one task per chunk of
+# designs, backfilling across the cluster). Scoring stays on the controller (CPU). See
+# docs/RFD4_CONTROLLER_REDESIGN.md. The in-process path is unchanged and stays the default. ---
+@dataclass(frozen=True)
+class ExecutionConfig:
+    mode: str = "inprocess"             # "inprocess" | "slurm"
+    fold_chunk_size: int = 8            # designs per fold ARRAY task — amortizes the colabfold weight
+                                        # load (tens of s). Must keep chunk x per_fold_time < fold QOS
+                                        # walltime (tune once per-fold time is measured).
+    array_concurrency_cap: int = 64     # %cap on the fold array (max tasks running at once)
+    poll_seconds: int = 20             # how often the controller polls child-job state
+    # generation child job (one GPU, short)
+    gen_partition: str = "gpu-a100"
+    gen_gres: str = "gpu:1"
+    gen_qos: str = "axshort"
+    gen_time: str = "02:00:00"
+    # fold array tasks (one GPU each, short)
+    fold_partition: str = "gpu-a100"
+    fold_gres: str = "gpu:1"
+    fold_qos: str = "axshort"
+    fold_time: str = "02:00:00"
+
+
 @dataclass(frozen=True)
 class EngineConfig:
     protein_length: int = PROTEIN_LENGTH
@@ -123,6 +150,7 @@ class EngineConfig:
     composite: CompositeConfig = field(default_factory=CompositeConfig)
     generation: GenerationConfig = field(default_factory=GenerationConfig)
     predictor: PredictorConfig = field(default_factory=PredictorConfig)
+    execution: ExecutionConfig = field(default_factory=ExecutionConfig)
 
 
 DEFAULT = EngineConfig()

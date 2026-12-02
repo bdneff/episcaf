@@ -54,6 +54,10 @@ def execute(inbox, workspace, job):
     import dataclasses
     workers = max(1, int(os.environ.get("EPISCAF_FOLD_WORKERS", "1") or "1"))
     cfg = dataclasses.replace(DEFAULT, predictor=dataclasses.replace(DEFAULT.predictor, fold_workers=workers))
+    # EPISCAF_EXECUTION=slurm (handoff_rfd4_controller.sbatch) -> this is the CPU controller: delegate
+    # generation + folding to child gpu:1 jobs it submits. Default "inprocess" = the single-GPU-job path.
+    exec_mode = os.environ.get("EPISCAF_EXECUTION", "inprocess")
+    cfg = dataclasses.replace(cfg, execution=dataclasses.replace(cfg.execution, mode=exec_mode))
 
     def progress(label):                                   # step-aware status -> inbox/progress.json
         tmp = inbox / "progress.json.tmp"

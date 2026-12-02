@@ -27,7 +27,9 @@ Config (environment, set by ``run_worker.sh``):
   EPISCAF_GCLOUD           gcloud invocation, default ``gcloud`` (run_worker.sh sets the
                            singularity-wrapped form); shlex-split
   EPISCAF_INBOX            local inbox root, default ``~/.episcaf-pilot/inbox``
-  EPISCAF_SBATCH           path to handoff_rfd4.sbatch, default ``~/episcaf-advisor/episcaf_service/handoff_rfd4.sbatch``
+  EPISCAF_SBATCH           path to the job sbatch, default the CPU controller
+                           ``~/episcaf-advisor/episcaf_service/handoff_rfd4_controller.sbatch``
+                           (set to ``handoff_rfd4.sbatch`` to fall back to the single in-process GPU job)
   EPISCAF_GRACE_SECONDS    seconds a COMPLETED-but-resultless job is tolerated before it is failed,
                            default 900
 
@@ -64,7 +66,8 @@ RESULT_BUCKET = os.environ.get("EPISCAF_RESULT_BUCKET", "")
 GCLOUD = shlex.split(os.environ.get("EPISCAF_GCLOUD", "gcloud"))
 INBOX = Path(os.environ.get("EPISCAF_INBOX", str(Path.home() / ".episcaf-pilot" / "inbox")))
 SBATCH = Path(os.environ.get(
-    "EPISCAF_SBATCH", str(Path.home() / "episcaf-advisor" / "episcaf_service" / "handoff_rfd4.sbatch")))
+    "EPISCAF_SBATCH",
+    str(Path.home() / "episcaf-advisor" / "episcaf_service" / "handoff_rfd4_controller.sbatch")))
 GRACE_SECONDS = float(os.environ.get("EPISCAF_GRACE_SECONDS", "900"))
 
 DRY_RUN = False

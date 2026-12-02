@@ -3,7 +3,7 @@
 **Keep this current.** Update it in the same change whenever a page, link, endpoint, feature, or the
 engine changes. It's the single source of truth for *what the platform is and where things live*.
 
-_Last updated: 2026-12-02 (RFD4 engine live; AOMclash no-antibody term wired into the composite; scaffold-count knob in the submit UI; cloud-lysozyme backend removed; **scaffold.html is now upload-only — the example complexes were removed because a selected example carried no submittable structure, so launching one 422'd; `pilot.js` now surfaces the real server error instead of a generic message**)._
+_Last updated: 2026-12-02 (RFD4 engine live; AOMclash no-antibody term wired into the composite; scaffold-count knob in the submit UI; cloud-lysozyme backend removed; scaffold.html upload-only; `pilot.js` surfaces the real server error; **the CPU controller + gpu:1 fold-array execution path (`mode="slurm"`) is built and unit-tested — see §6 Execution topology; scaffold cap raised to 320 for John's §6 ~300 scale; RFD4 input is now epitope-chain-only (4XAK fix)**)._
 
 ---
 
@@ -94,8 +94,19 @@ to show how closely the designed epitope reproduces the native placement.
 
 **Request lifecycle:** web `POST /pilot/reviews` → `cloud.review` stages a bundle (antigen upload +
 epitope regions + `workflow=rfd4-scaffold-v1`) → data-mover worker (`gcloud/pilot_worker.py`) polls,
-fetches, `sbatch`es `handoff_rfd4.sbatch` on gpu-a100 → `handoff_rfd4_job.py` runs `campaign` →
-writes `retained.csv`/`designs.zip`/`terminal.json` → worker publishes to the result bucket → My runs.
+fetches, `sbatch`es the job → `handoff_rfd4_job.py` runs `campaign` → writes
+`retained.csv`/`designs.zip`/`terminal.json` → worker publishes to the result bucket → My runs.
+
+**Execution topology (`config.ExecutionConfig.mode`):** the worker's default job is now the **CPU
+controller** `handoff_rfd4_controller.sbatch` (`compute` partition, no GPU, `EPISCAF_EXECUTION=slurm`).
+It runs the round loop but delegates GPU work to short child jobs it submits with nested `sbatch` and
+polls (`rfd4/slurm.py`): a **gpu:1 generation** job per wave, then a **gpu:1 fold SLURM array** (one
+task per chunk of designs via `rfd4/fold_task.py`, backfilling across the cluster on the `axshort`
+QOS), with clash-filter / scoring / selection on the controller. No 4-GPU reservation, no 12h GPU
+hold — the fold spreads wide and short. The old single in-process GPU job (`handoff_rfd4.sbatch`,
+`mode="inprocess"`, folds serially across `fold_workers` GPUs in one job) remains as the fallback
+(set `EPISCAF_SBATCH` back to it). Both run the identical round loop + scoring + output files; only
+where generation/folding execute differs. Design note: `RFD4_CONTROLLER_REDESIGN.md`.
 
 **Where outputs and logs go (per run `<rid>`, Slurm job `<jobid>`):** three places, by design —
 - **Job log (the traceback when a run FAILs):** `~/.episcaf-pilot/inbox/<rid>/slurm-<jobid>.out` **on
@@ -146,11 +157,14 @@ per-design independent, so the SLURM-array fan-out (§10) is the high-leverage p
 
 ## 7. Cluster / infra (Gemini)
 
-- **gpu-a100**: where RFD4-Proteina + ColabFold run. **data-mover** (`gemini-data1`): the worker (GCS +
-  tgen_labs). **login**: no tgen_labs. Tools/weights on **tgen_labs** (`…/episcaf_v2_bneff/`), home is
-  quota-bound. Setup: `episcaf_service/gcloud/rfd4_setup.md`.
+- **compute**: where the CPU controller runs (`handoff_rfd4_controller.sbatch`, no GPU). **gpu-a100**:
+  where the controller's child jobs run RFD4-Proteina + ColabFold (gpu:1 gen job + gpu:1 fold array on
+  the `axshort` QOS). **data-mover** (`gemini-data1`): the worker (GCS + tgen_labs). **login**: no
+  tgen_labs. Tools/weights on **tgen_labs** (`…/episcaf_v2_bneff/`), home is quota-bound. Setup:
+  `episcaf_service/gcloud/rfd4_setup.md`.
 - Worker: scrontab `worker.scrontab` → `run_worker.sh` → `pilot_worker.py tick` every 5 min;
-  `EPISCAF_SBATCH` defaults to `handoff_rfd4.sbatch`.
+  `EPISCAF_SBATCH` defaults to `handoff_rfd4_controller.sbatch` (set it to `handoff_rfd4.sbatch` to use
+  the single in-process GPU job instead).
 
 **Where a run's files land on Gemini** (per 32-hex run id `<rid>`; `$WS = /tgen_labs/altin/alphafold3/workspace/episcaf_v2_bneff`):
 
@@ -193,13 +207,15 @@ In-flight this round (engine done where noted; wiring outward):
   **Number of scaffolds** input (default 32, max 128) in the pilot box; it posts as `num_scaffolds` and
   rides the request manifest as `num_replicates`, which the engine's `target_scaffolds`/budget routine
   consumes. Tested (`tests/test_rfd4_budget.py`).
-- **AF2-fold parallelization** — in-job concurrent folding is DONE: `campaign.fold_selected` folds the
-  selected N across the job's GPUs (one colabfold per GPU, pinned via `CUDA_VISIBLE_DEVICES`),
-  thread-safe timing, serial by default. Enable by setting `--gres=gpu:N` + `EPISCAF_FOLD_WORKERS=N` in
-  `handoff_rfd4.sbatch`; the worker still tracks the one job. The ColabFold MSA-vs-model split now
-  records (timing fix). **Remaining:** cross-node **SLURM array** for scaling beyond one node's GPUs
-  (gen → array fold+score over the `select_scaffolds` output → gather) — needs the gpu-a100 node GPU
-  count to choose in-job-N vs array. Memory `af2-parallelization-plan`.
+- **AF2-fold parallelization / the controller — BUILT (`mode="slurm"`), pending a live cluster run.**
+  The CPU controller (`handoff_rfd4_controller.sbatch`) folds each round as a gpu:1 **SLURM array**
+  (`rfd4/slurm.py` submits `--array`, `rfd4/fold_task.py` folds one chunk of designs per task), gathers
+  + scores on the controller. Replaces the single-node in-job folding (`fold_workers`, still the
+  `mode="inprocess"` fallback) with cross-cluster backfill. Unit-tested without a cluster
+  (`tests/test_rfd4_slurm.py`, `test_rfd4_fold_task.py`, slurm-mode case in `test_rfd4_round_loop.py`).
+  **Remaining:** validate end-to-end on Gemini; `fold_chunk_size` tuned to per-fold time; MSA locality
+  check (if the public server, add a precompute pre-stage). Memory `af2-parallelization-plan`,
+  `rfd4-controller-redesign`; design note `docs/RFD4_CONTROLLER_REDESIGN.md`.
 - **Step-aware status UX — DONE (pending a cluster run to watch it)**: the campaign emits progress
   ("generating scaffolds" → "predicting structures k/N") via a `progress` callback; `handoff_rfd4_job`
   writes it to `inbox/progress.json`; the worker surfaces it as the My-runs stage while the job runs.
