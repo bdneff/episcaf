@@ -5,7 +5,17 @@ async function pilotRequest(path, options = {}) {
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(typeof body.detail === "string" ? body.detail : "The pilot request failed.");
+    let detail = body && body.detail;
+    if (Array.isArray(detail)) {
+      // FastAPI request-body validation errors arrive as a list of {loc, msg}; flatten to a
+      // readable "field: message" so the tester (and the logs) see the real reason, not a generic one.
+      detail = detail.map(e => {
+        const field = Array.isArray(e.loc) ? e.loc[e.loc.length - 1] : "";
+        return (field ? field + ": " : "") + (e.msg || "invalid value");
+      }).join("; ");
+    }
+    throw new Error(typeof detail === "string" && detail
+      ? detail : "The pilot request failed (HTTP " + response.status + ").");
   }
   return response;
 }
