@@ -18,6 +18,15 @@ So an 8-hour job reserves ~32 A100-hours with a large idle fraction, and the one
 part is throttled to a single node. On a contended cluster, a 12h 4-GPU reservation is also hard to
 schedule (part of why the benchmark jobs queue).
 
+**Measured (Phase 0, 2026-12-02, live job 41459354 @ 8h50m, `nvidia-smi`):** during the §6 benchmark,
+only **3 of 24 jobs ran at once** (~20 PENDING on Priority) — each wants a whole 4-GPU node, so the run
+serialized three-at-a-time. On a running node, all 4 GPUs were reserved with a ColabFold process on each,
+but **only 1 of 4 was computing** (GPU util 0/97/0/0 %, power 45/111/45/46 W). So even the fold phase —
+the supposedly 4-way-parallel part — kept ~1 GPU busy: each ColabFold worker alternates **CPU** work
+(MSA build, I/O) and **GPU** work (prediction), and with only 4 workers, whenever 3 are in their CPU
+segment 3 GPUs idle. This adds a lever beyond arraying the folds: **separate MSA (CPU) from prediction
+(GPU)** so a GPU-only fold-array stays saturated instead of waiting on MSA builds.
+
 ## Current protocol (monolithic)
 
 One 4-GPU job per epitope, held start→finish, running `campaign.run_campaign` in-process:
@@ -95,6 +104,9 @@ exists, else poll `sacct`; fold array via `--array=0-<n>%<cap>`.
 - **Phase 1 — array the folds only.** Keep the controller + generation in one job; turn the AF2 step into
   a submitted array. Biggest win (AF2 is ~95% of the GPU work), smallest change. Assert outputs are
   byte-identical to today's on a reference epitope.
+- **Phase 1b — split MSA (CPU) from prediction (GPU).** The Phase-0 measurement showed a GPU idles while
+  its ColabFold worker builds the MSA. Run MSA generation as a CPU stage (or precompute per sequence) and
+  make the GPU fold-array prediction-only, so GPUs stay saturated. Can land with or just after Phase 1.
 - **Phase 2 — controller off the GPU.** Generation becomes its own `gpu:1` job; the controller runs on
   CPU, so no GPU is held during the CPU phases.
 - **Phase 3 — tune.** Fold batch size, array concurrency cap, gpu-a100 vs gpu-v100 placement per phase.
