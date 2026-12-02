@@ -80,6 +80,23 @@ backfill across the cluster instead of 128 folds queued behind 4 GPUs on one nod
 - **Changed:** the controller runs on CPU, not a held GPU node; generation and folding are separate jobs;
   campaign state lives on disk between stages so the controller can resume from the last completed stage.
 
+### Per-campaign, and partial diffusion becomes a toggle
+
+The controller is **per-campaign**, so a single epitope and a batch of N are the same machinery (a batch is
+just N campaigns). Partial diffusion then falls out as an explicit **mode**, not an always-on loop: the
+controller always runs round 1 (de-novo generate → clash filter → fold → rank) and only *continues* into
+the seeded re-noise rounds if the setting is on. Two modes:
+
+- **Single-pass** (default): round 1 only — backbones, folded, ranked. Fast and cheap; the right choice
+  for a first look or when baseline scaffolds suffice. Engine: `max_rounds=1` (or a `partial_diffusion=False`
+  flag).
+- **Iterative refinement**: the full seeded partial-diffusion loop (good folders → re-noised children)
+  until `success_designs` pass `success_composite` or `max_rounds`.
+
+Surface it as a checkbox on the submit pages ("Refine with partial-diffusion rounds") carried in the
+request into the engine config. It doubles as a per-click cost control: cheap single-pass default,
+refinement opt-in.
+
 ## Stage contracts (state in the run dir `$WS/pilot/rfd4/<rid>/`)
 
 1. **Controller** — CPU job (or the data-mover worker, extended). Owns `campaign.json` (round, pool,
