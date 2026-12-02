@@ -98,11 +98,17 @@ def compact_islands(islands, gap: int = 9, chain: str = "A") -> tuple[Island, ..
     return tuple(out)
 
 
-def needs_compact_input(islands, max_resnum: int = 9999) -> bool:
-    """Auto-decide compact input: the epitope spans >1 chain, or any residue number exceeds the 4-column
-    PDB field (`max_resnum`). Single-chain, normally-numbered epitopes use the native structure directly."""
+def needs_compact_input(islands, max_resnum: int = 9999, structure_chains=None) -> bool:
+    """Auto-decide compact input (feed RFD4 only the epitope residues). True when the epitope spans >1
+    chain, any residue number exceeds the 4-column PDB field (`max_resnum`), OR the input structure
+    carries any chain beyond the epitope's own (`structure_chains` given) — antibody, extra antigen
+    chains, ligands. The last case is why a single-chain epitope inside an antibody complex still goes
+    compact: otherwise RFD4 gets the whole complex and a malformed non-epitope atom crashes generation
+    (4XAK). A lone single-chain antigen with normal numbering uses the native structure directly."""
     islands = tuple(islands)
-    return len({i.chain for i in islands}) > 1 or any(i.end > max_resnum for i in islands)
+    epi_chains = {i.chain for i in islands}
+    extra_chains = bool(structure_chains) and bool(set(structure_chains) - epi_chains)
+    return len(epi_chains) > 1 or any(i.end > max_resnum for i in islands) or extra_chains
 
 
 def even_split(total: int, n: int) -> tuple[int, ...]:

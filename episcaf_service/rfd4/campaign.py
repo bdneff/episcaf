@@ -223,12 +223,13 @@ class Candidate:
 
 
 def select_scaffolds(pool: list[Candidate], target_n: int) -> list[Candidate]:
-    """Pick exactly `target_n` scaffolds to carry into the structure-prediction step (AF2 — the
-    expensive stage). Clash-free backbones come first (fewest clashes first); if fewer than N pass,
-    fill with the lowest-clash of the rest so AF2 always runs on N. Returns fewer than N only when
-    fewer than N were generated."""
-    ordered = sorted(pool, key=lambda c: (not c.passes, c.backbone_clashes))
-    return ordered[:target_n]
+    """Pick up to `target_n` CLASH-FREE scaffolds to carry into the structure-prediction step (AF2 —
+    the expensive stage), fewest clashes first. ONLY backbones that pass the clash gate are folded: a
+    clashing backbone is a wasted fold, so we never pad up to N with failing ones (Brandon). Heavy
+    over-generation (`max_generation_tries`) is what keeps enough passers available. Returns fewer than
+    N — possibly 0 — when fewer than N cleared the backbone gate."""
+    passers = [c for c in pool if c.passes]
+    return sorted(passers, key=lambda c: c.backbone_clashes)[:target_n]
 
 
 def wave_size(target_n: int, n_passed: int, n_generated: int,
@@ -237,7 +238,8 @@ def wave_size(target_n: int, n_passed: int, n_generated: int,
     the survival rate seen so far (x1.2 margin), at least one job, clamped to the remaining try
     budget. Returns 0 when N passers already exist or the try budget is spent -- the loop's stop
     condition. Backbone-clashing designs don't count against N, so a low survival rate just sizes a
-    bigger next wave, up to `max_tries` total (then `select_scaffolds` fills the rest)."""
+    bigger next wave, up to `max_tries` total (then we fold however many passers we have — AF2 never
+    runs on clashing backbones)."""
     remaining = max_tries - n_generated
     want = target_n - n_passed
     if want <= 0 or remaining <= 0:
@@ -408,10 +410,8 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
     # Extracting just the motif is also what John's single-chain antigen input does, so it's the more
     # comparable convention for every epitope, not only the multi-chain ones.
     structure_chains = {a["chain"] for a in viewer.parse_pdb(antigen_path)}
-    epitope_chains = {i.chain for i in islands}
-    has_other_chains = bool(structure_chains - epitope_chains)
     compact = (gen.compact_input if gen.compact_input is not None
-               else topology.needs_compact_input(islands) or has_other_chains)
+               else topology.needs_compact_input(islands, structure_chains=structure_chains))
     if compact:
         # multi-chain / high-resnum epitope -> feed RFD4 a single-chain, renumbered motif. Scoring still
         # uses the original native structure + epitope string (the motif map remaps by order).
@@ -457,15 +457,26 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
                 ca=design_ca_native_frame(design, native, epitope_native)))
         return cands
 
-    def _fold_score(cand: Candidate, gpu=None) -> DesignResult:
-        design, did, bb_clash = cand.design, cand.design_id, cand.backbone_clashes
+    # The fold step is split into a GPU half (_fold_one) and a CPU half (_score_one). In-process mode
+    # composes them (_fold_score); slurm mode runs _fold_one as an external array task and _score_one on
+    # the controller afterward. The split is behaviour-preserving — _fold_score == _score_one∘_fold_one.
+    def _fold_one(cand: Candidate, gpu=None):
+        """GPU half: fold one design's sequence (the array-task unit in slurm mode) -> FoldResult.
+        Records the structure_prediction timing event. Needs only the sequence + an output dir."""
+        did = cand.design_id
         t0 = time.perf_counter()                            # timed by hand so the fold event carries
-        fold = predictor.predict(design.sequence, did, str(out / "af2"), gpu=gpu)   # the MSA/model split
+        fold = predictor.predict(cand.design.sequence, did, str(out / "af2"), gpu=gpu)   # the MSA/model split
         elapsed = time.perf_counter() - t0
         detail = timing.parse_colabfold_log(Path(fold.out_dir) / "log.txt") if fold.out_dir else {"log_found": False}
         if "model_seconds" in detail:                       # MSA = stage wall - model inference
             detail["msa_seconds"] = round(max(0.0, elapsed - detail["model_seconds"]), 3)
         rec.record("structure_prediction", elapsed, did, gpu=gpu, **detail)
+        return fold
+
+    def _score_one(cand: Candidate, fold) -> DesignResult:
+        """CPU half: score a folded design (runs on the controller in slurm mode, after the array).
+        Needs only fold.model_pdb + fold.mean_pae back from the GPU half; the rest is campaign state."""
+        design, did, bb_clash = cand.design, cand.design_id, cand.backbone_clashes
         with rec.stage("scoring", did):
             af2_struct = read.read_pdb(fold.model_pdb)
             m = evaluate_design(design, native, af2_struct, fold.mean_pae, antibody_chains, epitope_native, cfg)
@@ -496,6 +507,9 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
                             model_pdb=fold.model_pdb, aom_s_p1_free=aom, round=cand.round,
                             job_type=cand.job_type, parent_id=cand.parent_id, partial_t=cand.partial_t,
                             ca=ca, **m)
+
+    def _fold_score(cand: Candidate, gpu=None) -> DesignResult:
+        return _score_one(cand, _fold_one(cand, gpu))
 
     workers = max(1, cfg.predictor.fold_workers)
 

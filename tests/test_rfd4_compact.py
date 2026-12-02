@@ -28,6 +28,12 @@ def test_needs_compact_input_rules():
     assert topology.needs_compact_input(topology.parse_islands("A:205-216;F:623-629"))   # multi-chain
     assert topology.needs_compact_input(topology.parse_islands("A:10200-10210"))         # high resnum
     assert not topology.needs_compact_input(topology.parse_islands("A:205-216;A:278-292"))  # single chain, ok
+    # structure carries chains beyond the epitope's own -> compact (strip antibody/extra, e.g. 4XAK)
+    epi = topology.parse_islands("B:50-60")
+    assert topology.needs_compact_input(epi, structure_chains={"B", "H", "L"})   # antibody present
+    assert topology.needs_compact_input(epi, structure_chains={"A", "B"})        # extra antigen chain
+    assert not topology.needs_compact_input(epi, structure_chains={"B"})         # lone epitope chain
+    assert not topology.needs_compact_input(epi, structure_chains=None)          # unknown -> old rules only
 
 
 def test_write_compact_antigen_round_trip():

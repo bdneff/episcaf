@@ -79,6 +79,7 @@ def _install_fakes(monkey: list):
         (C.read, "read_pdb"): lambda path: R.Structure(atoms=[]),
         (C.generate, "ensure_cif"): lambda path, out_dir=None: str(path),
         (C.viewer, "write_viewer_files"): lambda *a, **k: None,
+        (C.viewer, "parse_pdb"): lambda path: [{"chain": "A"}],   # single-chain antigen -> non-compact path
     }
     for (obj, name), fn in patches.items():
         monkey.append((obj, name, getattr(obj, name)))
