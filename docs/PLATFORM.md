@@ -34,7 +34,7 @@ engine**: RFD4-Proteina → clash pre-filter → AF2 (ColabFold) → composite �
 | `scaffold.html` | Configure scaffold design | **Antibody-contacts avenue. Upload-only** (no example complexes — launching an example sent an empty structure and 422'd). Upload + 3D viewer + sequence panel; auto-detect (`/inspect`) or manual antibody chain/residue selection; in-browser contact epitope with adjustable **cutoff** + **gap-fill** controls; **Run on Gemini** (token sign-in + submit to RFD4 pilot). Also a local "simulate / prepare inputs" path when connected to the local staging server. | growpatch_tool (candidate regions), results.html#myruns |
 | `growpatch_tool.html` | Find candidate regions | **growPatch avenue.** Upload lone antigen → enumerate candidate patches (DiscoTope-rankable) → pick regions (each checked candidate shows as a
 removable cell in the "Prepare scaffold-design inputs" box) → review → **launch to the RFD4 pilot**. (`?route=antibody` is a legacy simplified antibody flow — superseded by scaffold.html for the entry links.) | scaffold.html, results.html#myruns |
-| `results.html` | Results | **My runs** (token sign-in → live run list with status pills; a batch submit's runs — those sharing a `batch_id` — collapse into one expandable **"Batch N · K runs"** row, number derived per user from submission order) + a results viewer: loads a run's ranked CSV, sortable/filterable table, downloads designs.zip + CSV. For an RFD4 run, **clicking a design row** lazy-fetches + unzips designs.zip (JSZip) and opens a docked **3D structure viewer** (`designview.js`: 3Dmol, scaffold/native/epitope/antibody/steric-clash/AOM toggles, pan pad). | growpatch_tool |
+| `results.html` | Results | **My runs** (token sign-in → live run list with status pills; a batch submit's runs — those sharing a `batch_id` — collapse into one expandable **"Batch N · K runs"** row, number derived per user from submission order) + a results viewer: loads a run's ranked CSV, sortable/filterable table, downloads designs.zip + CSV. For an RFD4 run, **clicking a design row** lazy-fetches + unzips designs.zip (JSZip) and opens a docked **3D structure viewer** (`designview.js`: 3Dmol, scaffold / native / epitope-on-scaffold (magenta) / epitope-on-native (red) / antibody / steric-clash / AOM toggles, pan pad). | growpatch_tool |
 | `methods.html` | Methods | Docs / methods writeup. | aomclash, growpatch_tool |
 | `pipeline.html` | Design workflow | Pipeline blueprint. | aomclash |
 | `aomclash.html` | AOMclash | Explains AOMclash (predicted antibody obstruction). | scaffold.html |
@@ -87,7 +87,10 @@ shows native antigen (grey) + the **AOM occupancy mesh on by default** (the acce
 projected ~12 Å off the epitope onto the solvent face (outward from the design body), *not* centered on
 the epitope; Fab/clash layers hidden. `designview.js` sets the layer defaults + which pills are shown
 per case; `viewer.py` places `aomCenter` accordingly. The shared `native.pdb` **is packed into
-`designs.zip`** (campaign zip step) — without it the grey native layer can't render.
+`designs.zip`** (campaign zip step) — without it the grey native layer can't render. The **epitope is
+two independent layers**: on the native antigen (red, the convention in every other viewer) and as it
+came out on the design scaffold (magenta `#bd1f8a`); both default on, so the red/magenta pair overlays
+to show how closely the designed epitope reproduces the native placement.
 
 **Request lifecycle:** web `POST /pilot/reviews` → `cloud.review` stages a bundle (antigen upload +
 epitope regions + `workflow=rfd4-scaffold-v1`) → data-mover worker (`gcloud/pilot_worker.py`) polls,

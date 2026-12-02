@@ -7,8 +7,10 @@
    metrics: {epitope_rmsd, overall_rmsd, overall_pae, backbone_clashes, composite} (any may be null). */
 (function(){
   "use strict";
-  var G="#2f9e6e", NG="#707a86", RED="#c0392b", BLUE="#2b47d6", AM="#d98b1f";
-  var S={scaffold:true, native:true, epi:true, ab:true, clash:true, aom:false, spin:false};
+  var G="#2f9e6e", NG="#707a86", RED="#c0392b", MG="#bd1f8a", BLUE="#2b47d6", AM="#d98b1f";
+  // epitope is two independent layers: on the native antigen (RED, as in every other viewer) and as it
+  // came out on the design scaffold (MG). Both can show at once so you can read how well they overlay.
+  var S={scaffold:true, native:true, episcaf:true, epinat:true, ab:true, clash:true, aom:false, spin:false};
   var built=false, viewer=null, scaffModel=null, nativeText=null, aom=[], CFG=null, els={};
 
   function css(){
@@ -42,7 +44,7 @@
     ".dv-pill[aria-pressed=true] .dot{opacity:1}.dv-pill:focus-visible{outline:2px solid #296DC0;outline-offset:2px}.dv-pill.plain{border-radius:6px}"+
     ".dv-foot{font-size:10.5px;color:#555;margin-top:8px}"+
     ".dv-seq{margin-top:9px;font-family:'Courier New',monospace;font-size:11px;line-height:1.7;word-break:break-all;border:1px solid #d5deea;border-radius:4px;padding:7px 9px;background:#fcfdfe;max-height:66px;overflow:auto}"+
-    ".dv-seq .e{background:#f7d9d4;outline:1px solid "+RED+";border-radius:2px}.dv-seq .c{background:#fdefcf;outline:1px solid "+AM+";border-radius:2px}"+
+    ".dv-seq .e{background:#f6d6ea;outline:1px solid "+MG+";border-radius:2px}.dv-seq .c{background:#fdefcf;outline:1px solid "+AM+";border-radius:2px}"+
     ".dv-pan{position:absolute;top:8px;left:8px;z-index:3;display:grid;grid-template-columns:repeat(3,22px);grid-template-rows:repeat(3,22px);gap:2px}"+
     ".dv-pan button{border:1px solid #d5deea;background:rgba(255,255,255,.9);border-radius:4px;cursor:pointer;font-size:10px;line-height:1;color:#3b6ea5;padding:0;display:flex;align-items:center;justify-content:center}"+
     ".dv-pan button:hover{background:#eef3f9;color:#1b4a86}.dv-pan button:focus-visible{outline:2px solid #296DC0;outline-offset:1px}"+
@@ -75,25 +77,27 @@
       "<div class='dv-hint'>drag to rotate &middot; scroll to zoom</div>"+
       "<div class='dv-legend' id='dv-legend'>"+
         "<div class='r' id='dv-lg-scaf'><span class='dv-sw' style='background:"+G+"'></span><span>scaffold (design)</span></div>"+
-        "<div class='r' id='dv-lg-epi'><span class='dv-sw' style='background:"+RED+"'></span><span id='dv-lg-epi-t'>epitope on scaffold</span></div>"+
+        "<div class='r' id='dv-lg-episcaf'><span class='dv-sw' style='background:"+MG+"'></span><span>epitope (scaffold)</span></div>"+
         "<div class='r' id='dv-lg-clash'><span class='dv-sw' style='background:"+AM+"'></span><span>steric clashes</span></div>"+
         "<div class='r' id='dv-lg-nat'><span class='dv-sw' style='background:"+NG+"'></span><span>native antigen</span></div>"+
+        "<div class='r' id='dv-lg-epinat'><span class='dv-sw' style='background:"+RED+"'></span><span>epitope (native)</span></div>"+
         "<div class='r' id='dv-lg-ab'><span class='dv-sw' style='background:"+BLUE+"'></span><span>antibody</span></div>"+
         "<div class='r' id='dv-lg-aom' hidden><span class='dv-sw mesh'></span><span>antibody occupancy</span></div></div>"+
       "<div class='dv-fallback' id='dv-fallback'>WebGL isn't available here, so the 3D viewer can't load.</div></div>"+
       "<div class='dv-ctrls' role='group' aria-label='viewer layers'>"+
         pill("dv-t-scaffold","Scaffold design",G,true)+pill("dv-t-native","Native structure",NG,true)+
-        pill("dv-t-epi","Epitope",RED,true)+pill("dv-t-ab","Antibody",BLUE,true)+
-        pill("dv-t-clash","Steric clashes",AM,true)+pill("dv-t-aom","AOM occupancy mesh",BLUE,false)+
+        pill("dv-t-episcaf","Epitope (scaffold)",MG,true)+pill("dv-t-epinat","Epitope (native)",RED,true)+
+        pill("dv-t-ab","Antibody",BLUE,true)+pill("dv-t-clash","Steric clashes",AM,true)+pill("dv-t-aom","AOM occupancy mesh",BLUE,false)+
         "<button class='dv-pill plain' id='dv-t-spin' aria-pressed='false'>Spin</button>"+
         "<button class='dv-pill plain' id='dv-t-reset'>Reset view</button></div>"+
       "<div class='dv-foot' id='dv-foot'></div><div class='dv-seq' id='dv-seq'></div></div>";
     document.body.appendChild(d);
-    ["title","close","epi","overall","pae","bb","comp","viewer","legend","lg-scaf","lg-epi","lg-epi-t",
+    ["title","close","epi","overall","pae","bb","comp","viewer","legend","lg-scaf","lg-episcaf","lg-epinat",
      "lg-clash","lg-nat","lg-ab","lg-aom","fallback","foot","seq"].forEach(function(k){ els[k]=d.querySelector("#dv-"+k); });
     els.dock=d;
     d.querySelector("#dv-close").onclick=close;
-    tog("dv-t-scaffold","scaffold"); tog("dv-t-native","native"); tog("dv-t-epi","epi");
+    tog("dv-t-scaffold","scaffold"); tog("dv-t-native","native");
+    tog("dv-t-episcaf","episcaf"); tog("dv-t-epinat","epinat");
     tog("dv-t-ab","ab"); tog("dv-t-clash","clash"); tog("dv-t-aom","aom");
     var sp=d.querySelector("#dv-t-spin");
     sp.onclick=function(){ S.spin=!S.spin; sp.setAttribute("aria-pressed",String(S.spin)); if(viewer) viewer.spin(S.spin?"y":false); };
@@ -117,12 +121,14 @@
     viewer.setStyle({},{});
     if(S.scaffold){
       viewer.setStyle({chain:CFG.scaffoldChain},{cartoon:{color:G,thickness:0.8,arrows:true}});
-      if(S.epi) viewer.setStyle({chain:CFG.scaffoldChain,resi:CFG.epitopeScaffold},{cartoon:{color:RED,thickness:1.0,arrows:true}});
+      if(S.episcaf) viewer.setStyle({chain:CFG.scaffoldChain,resi:CFG.epitopeScaffold},{cartoon:{color:MG,thickness:1.0,arrows:true}});
       if(S.clash) viewer.setStyle({chain:CFG.scaffoldChain,resi:CFG.clash},{cartoon:{color:AM,thickness:1.0,arrows:true},stick:{color:AM,radius:0.2}});
     }
     if(S.native){
       (CFG.antigenChains||[]).forEach(function(ch){ viewer.setStyle({chain:ch},{cartoon:{color:NG,opacity:0.85,thickness:0.6,arrows:true}}); });
-      if(S.epi && !S.scaffold){ var m=nativeByChain(); for(var ch in m) viewer.setStyle({chain:ch,resi:m[ch]},{cartoon:{color:RED,opacity:0.95,thickness:0.9,arrows:true}}); }
+      // native epitope in red whenever the native is shown — independent of the scaffold layer, so the
+      // red (native) and magenta (scaffold) epitopes can be overlaid and compared.
+      if(S.epinat){ var m=nativeByChain(); for(var ch in m) viewer.setStyle({chain:ch,resi:m[ch]},{cartoon:{color:RED,opacity:0.95,thickness:0.9,arrows:true}}); }
     }
     if(S.ab) (CFG.antibodyChains||[]).forEach(function(ch){ viewer.setStyle({chain:ch},{cartoon:{color:BLUE,thickness:0.75,arrows:true}}); });
     while(aom.length) viewer.removeShape(aom.pop());
@@ -130,8 +136,8 @@
       aom.push(viewer.addSphere({center:c,radius:CFG.aomRadius,color:BLUE,opacity:0.22}));
       aom.push(viewer.addSphere({center:c,radius:CFG.aomRadius+1.4,color:BLUE,opacity:0.6,wireframe:true})); }
     els["lg-scaf"].hidden=!S.scaffold;
-    els["lg-epi"].hidden=!(S.epi&&(S.scaffold||S.native));
-    els["lg-epi-t"].textContent=S.scaffold?"epitope on scaffold":"epitope (native)";
+    els["lg-episcaf"].hidden=!(S.episcaf&&S.scaffold);
+    els["lg-epinat"].hidden=!(S.epinat&&S.native);
     els["lg-clash"].hidden=!(S.scaffold&&S.clash);
     els["lg-nat"].hidden=!S.native; els["lg-ab"].hidden=!S.ab; els["lg-aom"].hidden=!S.aom;
     viewer.render();
@@ -156,8 +162,9 @@
     // partner). No antibody: show the AOM occupancy mesh by default, hide the Fab/clash layers.
     var hasAb=!!(CFG.antibodyChains&&CFG.antibodyChains.length);
     var hasAom=!!CFG.aomCenter&&!hasAb;
-    S.scaffold=true; S.native=true; S.epi=true; S.ab=hasAb; S.clash=hasAb; S.aom=hasAom;
-    setPill("dv-t-scaffold",true,true); setPill("dv-t-native",true,true); setPill("dv-t-epi",true,true);
+    S.scaffold=true; S.native=true; S.episcaf=true; S.epinat=true; S.ab=hasAb; S.clash=hasAb; S.aom=hasAom;
+    setPill("dv-t-scaffold",true,true); setPill("dv-t-native",true,true);
+    setPill("dv-t-episcaf",true,true); setPill("dv-t-epinat",true,true);
     setPill("dv-t-ab",hasAb,hasAb); setPill("dv-t-clash",hasAb,hasAb); setPill("dv-t-aom",hasAom,hasAom);
     var m=o.metrics||{};
     els.title.textContent=o.title||"Design";
