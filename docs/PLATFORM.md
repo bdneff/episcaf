@@ -3,7 +3,7 @@
 **Keep this current.** Update it in the same change whenever a page, link, endpoint, feature, or the
 engine changes. It's the single source of truth for *what the platform is and where things live*.
 
-_Last updated: 2026-11-30 (RFD4 engine live; AOMclash no-antibody term wired into the composite; scaffold-count knob in the submit UI; cloud-lysozyme backend removed)._
+_Last updated: 2026-12-02 (RFD4 engine live; AOMclash no-antibody term wired into the composite; scaffold-count knob in the submit UI; cloud-lysozyme backend removed; **scaffold.html is now upload-only — the example complexes were removed because a selected example carried no submittable structure, so launching one 422'd; `pilot.js` now surfaces the real server error instead of a generic message**)._
 
 ---
 
@@ -31,7 +31,7 @@ engine**: RFD4-Proteina → clash pre-filter → AF2 (ColabFold) → composite �
 | Page | H1 | Purpose | Links out to |
 |---|---|---|---|
 | `home.html` | Epitope scaffolds… | Landing. Two CTAs: **Find antibody contacts → `scaffold.html`**, **candidate regions → `growpatch_tool.html`** | scaffold, growpatch_tool |
-| `scaffold.html` | Configure scaffold design | **Antibody-contacts avenue.** Upload + 3D viewer + sequence panel; auto-detect (`/inspect`) or manual antibody chain/residue selection; in-browser contact epitope with adjustable **cutoff** + **gap-fill** controls; **Run on Gemini** (token sign-in + submit to RFD4 pilot). Also a local "simulate / prepare inputs" path when connected to the local staging server. | growpatch_tool (candidate regions), results.html#myruns |
+| `scaffold.html` | Configure scaffold design | **Antibody-contacts avenue. Upload-only** (no example complexes — launching an example sent an empty structure and 422'd). Upload + 3D viewer + sequence panel; auto-detect (`/inspect`) or manual antibody chain/residue selection; in-browser contact epitope with adjustable **cutoff** + **gap-fill** controls; **Run on Gemini** (token sign-in + submit to RFD4 pilot). Also a local "simulate / prepare inputs" path when connected to the local staging server. | growpatch_tool (candidate regions), results.html#myruns |
 | `growpatch_tool.html` | Find candidate regions | **growPatch avenue.** Upload lone antigen → enumerate candidate patches (DiscoTope-rankable) → pick regions (each checked candidate shows as a
 removable cell in the "Prepare scaffold-design inputs" box) → review → **launch to the RFD4 pilot**. (`?route=antibody` is a legacy simplified antibody flow — superseded by scaffold.html for the entry links.) | scaffold.html, results.html#myruns |
 | `results.html` | Results | **My runs** (token sign-in → live run list with status pills) + a results viewer: loads a run's ranked CSV, sortable/filterable table, downloads designs.zip + CSV. For an RFD4 run, **clicking a design row** lazy-fetches + unzips designs.zip (JSZip) and opens a docked **3D structure viewer** (`designview.js`: 3Dmol, scaffold/native/epitope/antibody/steric-clash/AOM toggles, pan pad). | growpatch_tool |
