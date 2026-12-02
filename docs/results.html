@@ -40,6 +40,9 @@ tr.dv-row{cursor:pointer}tr.dv-row:hover td{background:#f2f7ff}
 #myruns{border-bottom:1px solid #ccd7e3;padding-bottom:1rem}
 #myruns h2{display:inline-block;margin-right:1em}
 #runlist{overflow-x:auto}
+.batch-toggle{background:none;border:0;cursor:pointer;font:inherit;line-height:1;padding:0 .45em 0 0;color:#2b6cb0}
+.batch-parent td:first-child{font-weight:600}
+.batch-child td:first-child{padding-left:1.9em;color:#555}
 #runlist table{margin:0 0 12px}
 #runlist th,#runlist td{text-align:left;padding:8px;cursor:default}
 #runlist tr[aria-current]{background:#eef4fc}
@@ -358,7 +361,7 @@ $("file").onchange=async()=>{
 let selectedRun=new URLSearchParams(location.search).get("run");
 let historyKey=null, privateLoaded=false, sessionActive=false;
 function showHistory(runs){
-  const key=JSON.stringify(runs);
+  const key=JSON.stringify(runs)+"|"+selectedRun;   // re-render on selection change too (to auto-expand a batch)
   if(key===historyKey)return;
   historyKey=key;
   const list=$("runlist");
@@ -369,13 +372,16 @@ function showHistory(runs){
     const th=document.createElement("th"); th.scope="col"; th.textContent=label; headings.append(th);
   }
   const body=table.createTBody();
-  const date=t=>new Date(t*1000).toLocaleString();
-  for(const run of runs){
+  const date=t=>t?new Date(t*1000).toLocaleString():"—";
+  const stageClass=s=>s==="completed"?"ok":(s==="failed"||s==="submit error"||s==="canceled")?"bad":s==="running"?"go":"wait";
+
+  // One run row (also used as a batch child, indented).
+  function runRow(run, child){
     const row=body.insertRow();
+    if(child)row.className="batch-child";
     if(run.id===selectedRun)row.setAttribute("aria-current","true");
     row.insertCell().textContent=run.filename+" · chain "+run.chain;
     const status=row.insertCell();
-    const stageClass=s=>s==="completed"?"ok":(s==="failed"||s==="submit error"||s==="canceled")?"bad":s==="running"?"go":"wait";
     const pill=document.createElement("span"); pill.className="pill "+stageClass(run.stage); pill.textContent=run.stage;
     status.append(pill);
     if(run.job_id && run.backend && run.backend!=="simulated")status.append(document.createElement("br"),(run.backend==="cloud-lysozyme"?"Google Batch job ":"Slurm job ")+run.job_id);
@@ -387,6 +393,47 @@ function showHistory(runs){
     link.textContent=run.stage==="completed" ? "View results" : "View run";
     link.href="results.html?run="+encodeURIComponent(run.id)+"#result-title";
     row.insertCell().append(link);
+    return row;
+  }
+
+  // Collect multi-run batches (a batch of one renders as a normal row). Number them by earliest
+  // submission so the label reads like a per-user counter ("Batch 3"); the batch_id is the stable key.
+  const batches=new Map();
+  for(const run of runs){
+    if(!run.batch_id)continue;
+    let g=batches.get(run.batch_id);
+    if(!g){g={runs:[],first:run.submitted||0}; batches.set(run.batch_id,g);}
+    g.runs.push(run); g.first=Math.min(g.first, run.submitted||g.first);
+  }
+  const num=new Map();
+  [...batches.entries()].sort((a,b)=>a[1].first-b[1].first).forEach(([id],i)=>num.set(id,i+1));
+
+  const emitted=new Set();
+  for(const run of runs){
+    const g=run.batch_id && batches.get(run.batch_id);
+    if(g && g.runs.length>1){
+      if(emitted.has(run.batch_id))continue;   // children go out with the parent, once
+      emitted.add(run.batch_id);
+      const kids=g.runs;
+      const counts={}; kids.forEach(k=>counts[k.stage]=(counts[k.stage]||0)+1);
+      const done=counts.completed||0;
+      const failed=(counts.failed||0)+(counts["submit error"]||0)+(counts.canceled||0);
+      const parent=body.insertRow(); parent.className="batch-parent";
+      const nameC=parent.insertCell();
+      const btn=document.createElement("button"); btn.type="button"; btn.className="batch-toggle";
+      btn.setAttribute("aria-expanded","false"); btn.textContent="▶";
+      nameC.append(btn, document.createTextNode(" Batch "+num.get(run.batch_id)+" · "+kids.length+" runs"));
+      parent.insertCell().textContent=done+" done"+(failed?" · "+failed+" failed":"")+(done+failed<kids.length?" · "+(kids.length-done-failed)+" in progress":"");
+      parent.insertCell().textContent=date(Math.min(...kids.map(k=>k.submitted||Infinity)));
+      parent.insertCell().textContent=date(Math.max(...kids.map(k=>k.updated||0)));
+      parent.insertCell().textContent="";
+      const childRows=kids.map(k=>{const r=runRow(k,true); r.style.display="none"; return r;});
+      const setOpen=open=>{btn.textContent=open?"▼":"▶"; btn.setAttribute("aria-expanded",open?"true":"false"); childRows.forEach(r=>r.style.display=open?"":"none");};
+      btn.onclick=()=>setOpen(btn.getAttribute("aria-expanded")!=="true");
+      if(kids.some(k=>k.id===selectedRun))setOpen(true);   // auto-expand the batch you're viewing
+    }else{
+      runRow(run,false);
+    }
   }
   list.replaceChildren(table);
 }

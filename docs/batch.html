@@ -205,6 +205,12 @@ function updateButtons(){
 
 function setInFlight(on){ inFlight = on; updateButtons(); $("manifest").disabled = on; $("nscaf").disabled = on; }
 
+// A batch id shared by every run in one manifest submission, so My runs can collapse them into one
+// expandable entry. A fresh manifest (nothing submitted yet) starts a new batch; the canary + "Submit
+// all" of the same manifest share it.
+const newBatchId = () => "b" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+let BATCH_ID = newBatchId();
+
 // Fetch the structure from RCSB (public, no credentials), then review + launch one run.
 async function submitRow(row){
   setStatus(row, "fetching from RCSB…", "work");
@@ -225,7 +231,8 @@ async function submitRow(row){
   try{
     const body = JSON.stringify({
       filename: row.code + ".pdb", chain: row.chain, regions: row.regions,
-      structure: pdbText, route: "antibody", num_scaffolds: scaffoldsPerEpitope()
+      structure: pdbText, route: "antibody", num_scaffolds: scaffoldsPerEpitope(),
+      batch_id: BATCH_ID   // groups this whole manifest's runs under one expandable entry in My runs
     });
     const plan = await (await pilotRequest("reviews", {method:"POST", headers:{"Content-Type":"application/json"}, body})).json();
     if(!plan || !plan.id) throw new Error("no run id returned");
@@ -246,6 +253,7 @@ async function runBatch(firstOnly){
   const pending = valid.filter(r => !r._done);
   const targets = firstOnly ? pending.slice(0, 1) : pending;
   if(!targets.length){ $("summary").textContent = "All valid rows are already submitted."; return; }
+  if(!valid.some(r => r._done)) BATCH_ID = newBatchId();   // first submit of this manifest -> a new batch
   setInFlight(true);
   $("summary").textContent = "Submitting " + targets.length + " run" + (targets.length === 1 ? "" : "s") + "…";
   let ok = 0, fail = 0;

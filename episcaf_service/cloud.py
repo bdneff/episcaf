@@ -99,7 +99,8 @@ def review(s, owner):
                   stage="review", submitted=None, updated=None, job_id=None, reason=None,
                   completed=None, estimated_start=None, backend="manual-gemini", workflow=RFD4_WORKFLOW,
                   antibody_chains=list(getattr(s, "antibody_chains", None) or []),
-                  num_replicates=int(getattr(s, "num_scaffolds", None) or 32))
+                  num_replicates=int(getattr(s, "num_scaffolds", None) or 32),
+                  batch_id=getattr(s, "batch_id", None))   # set only for multi-run batch submits; groups them in My runs
     # Keep the uploaded bytes private.
     store().blob(f"uploads/{owner}/{rid}").upload_from_string(s.structure, if_generation_match=0)
     write(record_blob(owner, rid), record, if_generation_match=0)
