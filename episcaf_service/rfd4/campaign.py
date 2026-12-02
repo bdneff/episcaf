@@ -188,7 +188,8 @@ def write_results(out_dir: Path, results: list[DesignResult]):
             w.writerow({c: getattr(r, c) for c in _CSV_COLS})
     with ZipFile(out_dir / "designs.zip", "w", compression=ZIP_DEFLATED) as z:
         z.write(csv_path, "final_results.csv")
-        for extra in ("timings.json", "campaign.json"):   # ship the benchmark breakdown in the bundle
+        for extra in ("timings.json", "campaign.json",    # ship the benchmark breakdown in the bundle
+                      "final_summary.csv", "rounds_summary.csv"):   # per-epitope + per-round (Fig-1 panel inputs)
             if (out_dir / extra).is_file():
                 z.write(out_dir / extra, extra)
         nat = out_dir / "viewer" / "native.pdb"            # shared native overlay (antigen [+antibody])
