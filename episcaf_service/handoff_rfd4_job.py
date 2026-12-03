@@ -61,7 +61,19 @@ def execute(inbox, workspace, job):
     # EPISCAF_EXECUTION=slurm (handoff_rfd4_controller.sbatch) -> this is the CPU controller: delegate
     # generation + folding to child gpu:1 jobs it submits. Default "inprocess" = the single-GPU-job path.
     exec_mode = os.environ.get("EPISCAF_EXECUTION", "inprocess")
-    cfg = dataclasses.replace(cfg, execution=dataclasses.replace(cfg.execution, mode=exec_mode))
+    ex_over = {"mode": exec_mode}
+    # Route just the FOLD array to a chosen partition/QOS/chunk (production: gpu-v100/vshort, no-MSA
+    # batched folds — V100 ties A100 for these small single-sequence folds but has a shorter queue; see
+    # the gpu-choice memory). Generation keeps its own (A100) defaults. All optional; unset = defaults.
+    if os.environ.get("EPISCAF_FOLD_PARTITION"):
+        ex_over["fold_partition"] = os.environ["EPISCAF_FOLD_PARTITION"]
+    if os.environ.get("EPISCAF_FOLD_QOS"):
+        ex_over["fold_qos"] = os.environ["EPISCAF_FOLD_QOS"]
+    if os.environ.get("EPISCAF_FOLD_GRES"):
+        ex_over["fold_gres"] = os.environ["EPISCAF_FOLD_GRES"]
+    if os.environ.get("EPISCAF_FOLD_CHUNK"):
+        ex_over["fold_chunk_size"] = max(1, int(os.environ["EPISCAF_FOLD_CHUNK"]))
+    cfg = dataclasses.replace(cfg, execution=dataclasses.replace(cfg.execution, **ex_over))
 
     def progress(label):                                   # step-aware status -> inbox/progress.json
         tmp = inbox / "progress.json.tmp"

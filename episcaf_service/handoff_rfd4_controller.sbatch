@@ -34,6 +34,13 @@ export EPISCAF_RFD4_CMD="rfd4-generate"
 # carry through to the gpu-a100 generation/fold tasks with no per-child env setup. $HOME and $TGEN are
 # shared (NFS/tgen_labs) so the venv + weights resolve on the gpu nodes too.
 export EPISCAF_EXECUTION="slurm"
+# --- production fold config (2026-12-03): no-MSA, batched, on V100 ---
+export EPISCAF_USE_MSA=0                 # single_sequence folding (no remote MMseqs2) — the prod path
+export EPISCAF_FOLD_PARTITION=gpu-v100   # V100 ties A100 for these small folds but has a shorter queue
+export EPISCAF_FOLD_QOS=vshort           # V100 short QOS (1-day wall); fold tasks request 2h
+export EPISCAF_FOLD_CHUNK=40             # designs per fold task — batched into one colabfold call, so a
+                                         # bigger chunk amortizes the one-time JIT compile over more folds
+# Generation stays on the gpu-a100/axshort defaults (RFD4-Proteina V100 compat unverified; 1 job/wave).
 # Child fold-array tasks run `python -m episcaf_service.rfd4.fold_task` with a different cwd (they
 # inherit this env, not this cwd), so put the engine checkout on PYTHONPATH for them to import it.
 export PYTHONPATH="$HOME/episcaf-advisor:${PYTHONPATH:-}"

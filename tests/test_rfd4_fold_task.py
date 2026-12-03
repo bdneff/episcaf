@@ -16,18 +16,38 @@ from episcaf_service.rfd4 import fold, fold_task  # noqa: E402
 
 
 class _FakePredictor:
-    """Records predict() calls and writes the rank_001 PDB a real colabfold run would leave."""
-    def __init__(self, fail_ids=()):
-        self.calls = []
+    """Fakes the colabfold backend: predict_many() is the batched chunk call fold_task uses; predict()
+    is the per-design fallback. Both write the rank_001 PDB a real run would leave. `raise_batch`
+    simulates the whole colabfold call crashing (forces the per-design fallback); `fail_ids` are
+    designs that produce no output (batch) / raise (per-design)."""
+    def __init__(self, fail_ids=(), raise_batch=False):
+        self.calls = []            # per-design predict() ids (the fallback path)
+        self.batch_calls = []      # predict_many() invocations, each a list of ids
         self.fail_ids = set(fail_ids)
+        self.raise_batch = raise_batch
+
+    def _write(self, did, workdir):
+        od = Path(workdir) / f"{did}_af2"
+        od.mkdir(parents=True, exist_ok=True)
+        (od / f"{did}_unrelaxed_rank_001_model_1.pdb").write_text("ATOM\n")
+
+    def predict_many(self, items, workdir, gpu=None):
+        if self.raise_batch:
+            raise RuntimeError("batch boom")
+        self.batch_calls.append([d for d, _ in items])
+        done = []
+        for did, _ in items:              # a real batch completes; a bad query just yields no output
+            if did in self.fail_ids:
+                continue
+            self._write(did, workdir)
+            done.append(did)
+        return done
 
     def predict(self, seq, did, workdir, gpu=None):
         self.calls.append(did)
         if did in self.fail_ids:
             raise RuntimeError("boom")
-        od = Path(workdir) / f"{did}_af2"
-        od.mkdir(parents=True, exist_ok=True)
-        (od / f"{did}_unrelaxed_rank_001_model_1.pdb").write_text("ATOM\n")
+        self._write(did, workdir)
 
 
 def _patch(pred):
@@ -38,7 +58,7 @@ def _patch(pred):
     return orig
 
 
-def test_folds_each_design_then_skips_on_rerun():
+def test_folds_chunk_in_one_batch_then_skips_on_rerun():
     pred = _FakePredictor()
     orig = _patch(pred)
     try:
@@ -49,10 +69,28 @@ def test_folds_each_design_then_skips_on_rerun():
                 [{"design_id": "scaffold_0", "sequence": "ACDE"},
                  {"design_id": "scaffold_1", "sequence": "FGHI"}]))
             assert fold_task.run(cdir / "chunk_0.json", af2) == 0
-            assert pred.calls == ["scaffold_0", "scaffold_1"]
-            # rerun: both already have rank_001 -> skipped, no new predict calls (idempotent resubmit)
+            # ONE batched call for the whole chunk (not per-design)
+            assert pred.batch_calls == [["scaffold_0", "scaffold_1"]]
+            assert pred.calls == []
+            # rerun: both already have rank_001 -> skipped, no new colabfold call (idempotent resubmit)
             assert fold_task.run(cdir / "chunk_0.json", af2) == 0
-            assert pred.calls == ["scaffold_0", "scaffold_1"]
+            assert pred.batch_calls == [["scaffold_0", "scaffold_1"]]
+    finally:
+        fold.ColabFoldAF2 = orig
+
+
+def test_batch_crash_falls_back_to_per_design():
+    pred = _FakePredictor(raise_batch=True)             # colabfold call crashes -> per-design retry
+    orig = _patch(pred)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            cdir, af2 = Path(d) / "chunks", Path(d) / "af2"
+            cdir.mkdir()
+            (cdir / "chunk_0.json").write_text(json.dumps(
+                [{"design_id": "scaffold_0", "sequence": "ACDE"},
+                 {"design_id": "scaffold_1", "sequence": "FGHI"}]))
+            assert fold_task.run(cdir / "chunk_0.json", af2) == 0
+            assert pred.calls == ["scaffold_0", "scaffold_1"]   # fell back to per-design, both folded
     finally:
         fold.ColabFoldAF2 = orig
 

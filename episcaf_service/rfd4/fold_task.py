@@ -42,18 +42,34 @@ def run(chunk_path: Path, af2_dir: Path) -> int:
                                   colabfold_bin=os.environ.get("EPISCAF_COLABFOLD", "colabfold_batch"),
                                   cfg=pcfg)
     af2_dir.mkdir(parents=True, exist_ok=True)
+    todo = [(it["design_id"], it["sequence"]) for it in chunk
+            if not _already_folded(af2_dir, it["design_id"])]
+    skipped = len(chunk) - len(todo)
+    if skipped:                                         # idempotent resubmit: keep what already folded
+        print(f"[fold_task] {skipped} already folded, skipping", flush=True)
+    if not todo:
+        return 0
+    # Fold the whole chunk in ONE colabfold call: the model weights load and JIT-compile once for the
+    # chunk instead of once per design (the dominant cost for small single-sequence folds). If that call
+    # crashes, retry per-design so one bad sequence can't sink the rest of the chunk.
+    try:
+        done = set(predictor.predict_many(todo, str(af2_dir)))
+    except Exception as e:  # noqa: BLE001
+        print(f"[fold_task] batch fold failed ({e}); retrying per-design", file=sys.stderr, flush=True)
+        done = set()
+        for did, seq in todo:
+            try:
+                predictor.predict(seq, did, str(af2_dir))   # writes <af2_dir>/<did>_af2/<did>_*rank_001*
+                done.add(did)
+            except Exception as e2:  # noqa: BLE001
+                print(f"[fold_task] FAILED {did}: {e2}", file=sys.stderr, flush=True)
     failures = 0
-    for item in chunk:
-        did, seq = item["design_id"], item["sequence"]
-        if _already_folded(af2_dir, did):
-            print(f"[fold_task] {did} already folded, skipping", flush=True)
-            continue
-        try:
-            predictor.predict(seq, did, str(af2_dir))   # writes <af2_dir>/<did>_af2/<did>_*rank_001*
+    for did, _ in todo:
+        if did in done:
             print(f"[fold_task] folded {did}", flush=True)
-        except Exception as e:  # noqa: BLE001 — one bad design must not sink the whole chunk
+        else:
             failures += 1
-            print(f"[fold_task] FAILED {did}: {e}", file=sys.stderr, flush=True)
+            print(f"[fold_task] MISSING {did}", file=sys.stderr, flush=True)
     return failures
 
 

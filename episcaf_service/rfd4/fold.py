@@ -116,6 +116,41 @@ class ColabFoldAF2(StructurePredictor):
         subprocess.run(argv, check=True, env=env)
         return ingest_af2(str(out), name)
 
+    def predict_many(self, items, out_dir: str, gpu: int | str | None = None) -> list[str]:
+        """Fold several designs in ONE colabfold_batch call (a multi-record fasta). The model weights
+        load and the model JIT-compiles ONCE for the whole chunk instead of per design — and that
+        compile (~20-30s) is the dominant per-fold cost for small single-sequence inputs, so batching
+        is a ~4-5x throughput win. `items` is [(name, sequence), ...]. Each query's outputs are moved
+        into <out_dir>/<name>_af2/ (the same layout `predict` leaves), so the controller's
+        `ingest_af2(<out_dir>/<name>_af2, name)` works unchanged per design. Returns the names that
+        produced a rank_001 model. Raises if the colabfold call itself fails — the caller then retries
+        per-design so one bad sequence can't sink the whole chunk. (No per-design log.txt: colabfold
+        writes one shared log for the batch, so per-design MSA/model timing isn't recorded here.)"""
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+        work = Path(out_dir)
+        work.mkdir(parents=True, exist_ok=True)
+        # Unique scratch per call: fold-array tasks share one af2 out_dir, so a fixed name would collide.
+        batch = Path(tempfile.mkdtemp(dir=str(work), prefix="_batch_"))
+        try:
+            (batch / "chunk.fasta").write_text("".join(f">{n}\n{s}\n" for n, s in items))
+            argv = af2_argv(str(batch / "chunk.fasta"), str(batch), self.data_dir, self.colabfold_bin, self.cfg)
+            env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu)) if gpu is not None else None
+            subprocess.run(argv, check=True, env=env)
+            done = []
+            for n, _ in items:
+                od = work / f"{n}_af2"
+                od.mkdir(parents=True, exist_ok=True)
+                for f in batch.glob(f"{n}_*"):          # colabfold prefixes every output file with the name
+                    f.rename(od / f.name)
+                if list(od.glob(f"{n}_unrelaxed_rank_001_*.pdb")):
+                    done.append(n)
+            return done
+        finally:
+            shutil.rmtree(batch, ignore_errors=True)
+
 
 def get_predictor(cfg: PredictorConfig = DEFAULT.predictor, **kwargs) -> StructurePredictor:
     """Factory: the structure-prediction backend named by cfg.backend. af3/boltz are future plug-ins."""
