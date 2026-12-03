@@ -7,8 +7,10 @@
 #
 #SBATCH --job-name=episcaf-rfd4-ctl
 #SBATCH --partition=compute       # CPU only; the controller holds no GPU (children request gpu:1)
-#SBATCH --cpus-per-task=16
-#SBATCH --mem=32G
+#SBATCH --cpus-per-task=2         # keep the footprint small so it BACKFILLS into compute gaps and
+#SBATCH --mem=8G                  # starts fast — it mostly sleeps polling; scoring is light numpy.
+                                  # (A fat 16-core/32G reservation parked this job ~11h on a busy
+                                  # partition — the whole point is short waits, so stay small.)
 #SBATCH --time=36:00:00           # long but cheap: the controller mostly sleeps polling child jobs
 #SBATCH --no-requeue
 #SBATCH --open-mode=append
