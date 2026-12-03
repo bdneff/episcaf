@@ -53,7 +53,11 @@ def execute(inbox, workspace, job):
     # --gres=gpu:N). Default 1 = serial. The data-mover worker still tracks this one job + terminal.json.
     import dataclasses
     workers = max(1, int(os.environ.get("EPISCAF_FOLD_WORKERS", "1") or "1"))
-    cfg = dataclasses.replace(DEFAULT, predictor=dataclasses.replace(DEFAULT.predictor, fold_workers=workers))
+    # EPISCAF_USE_MSA=0 -> single-sequence (no-MSA) folding; default (unset) keeps MSA on for the
+    # one-to-one-with-John benchmark. Child fold_task reads the same env (inherited via --export=ALL).
+    use_msa = os.environ.get("EPISCAF_USE_MSA", "1").strip().lower() not in ("0", "false", "no", "off")
+    cfg = dataclasses.replace(DEFAULT, predictor=dataclasses.replace(DEFAULT.predictor,
+                                                                      fold_workers=workers, use_msa=use_msa))
     # EPISCAF_EXECUTION=slurm (handoff_rfd4_controller.sbatch) -> this is the CPU controller: delegate
     # generation + folding to child gpu:1 jobs it submits. Default "inprocess" = the single-GPU-job path.
     exec_mode = os.environ.get("EPISCAF_EXECUTION", "inprocess")

@@ -14,6 +14,7 @@ Tool paths come from the inherited env (same as handoff_rfd4_job): EPISCAF_AF2_D
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import sys
@@ -23,6 +24,12 @@ from episcaf_service.rfd4 import fold
 from episcaf_service.rfd4.config import DEFAULT
 
 
+def _env_use_msa() -> bool:
+    """EPISCAF_USE_MSA=0/false/no/off -> single-sequence folding (no MSA). Default (unset) = MSA on,
+    so the benchmark stays one-to-one with John; a no-MSA run just sets the env in the controller."""
+    return os.environ.get("EPISCAF_USE_MSA", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
 def _already_folded(af2_dir: Path, design_id: str) -> bool:
     od = af2_dir / f"{design_id}_af2"
     return bool(list(od.glob(f"{design_id}_unrelaxed_rank_001_*.pdb")))
@@ -30,9 +37,10 @@ def _already_folded(af2_dir: Path, design_id: str) -> bool:
 
 def run(chunk_path: Path, af2_dir: Path) -> int:
     chunk = json.loads(chunk_path.read_text())
+    pcfg = dataclasses.replace(DEFAULT.predictor, use_msa=_env_use_msa())
     predictor = fold.ColabFoldAF2(data_dir=os.environ["EPISCAF_AF2_DATA"],
                                   colabfold_bin=os.environ.get("EPISCAF_COLABFOLD", "colabfold_batch"),
-                                  cfg=DEFAULT.predictor)
+                                  cfg=pcfg)
     af2_dir.mkdir(parents=True, exist_ok=True)
     failures = 0
     for item in chunk:

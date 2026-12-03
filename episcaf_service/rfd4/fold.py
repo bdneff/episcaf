@@ -34,11 +34,16 @@ class FoldResult:
 
 def af2_argv(fasta_path: str, out_dir: str, data_dir: str, colabfold_bin: str = "colabfold_batch",
              cfg: PredictorConfig = DEFAULT.predictor) -> list[str]:
-    """The `colabfold_batch` command. MSA on by default; num_relax=0 => no --amber; templates off."""
+    """The `colabfold_batch` command. MSA on by default; num_relax=0 => no --amber; templates off.
+    cfg.use_msa=False => `--msa-mode single_sequence` (no-MSA / single-sequence folding): kills the
+    remote-MMseqs2 bottleneck for de-novo designs that have no natural homologs anyway. The benchmark
+    stays MSA-on (one-to-one with John); flip use_msa only for the no-MSA path / A-B."""
     argv = [colabfold_bin,
             "--num-models", str(cfg.num_models),
             "--num-recycle", str(cfg.num_recycles),
             "--data", data_dir]
+    if not cfg.use_msa:
+        argv += ["--msa-mode", "single_sequence"]
     if cfg.num_relax > 0:
         argv += ["--amber", "--num-relax", str(cfg.num_relax)]
     argv += [fasta_path, out_dir]
