@@ -1,0 +1,28 @@
+# John's Table 6.1 (RFD4_pipeline_description_2026-12-01.pdf, §6.2 Results), transcribed 2026-12-03.
+# 24-epitope panel, low scale, stop at 3 passing (composite>=1.8) or round 5. Ordered by best_composite.
+# Columns mirror our final_summary.csv. epitope = PDB code (uppercase, as submitted).
+epitope,rounds,designs_scored,best_composite,designs_pass,median_epitope_rmsd_top10,distinct_progenitors_top10,weighted_hours
+8PWW,1,300,2.94,70,0.24,10,31
+5SY8,1,41,2.93,3,0.27,10,23
+8UDZ,1,300,2.92,47,0.30,10,31
+8SOW,1,300,2.91,15,0.39,10,31
+11HK,1,300,2.90,6,0.47,10,31
+4DTG,1,300,2.72,8,0.45,10,31
+4DN4,2,450,2.46,4,0.44,5,41
+5VIG,3,600,2.39,4,0.54,5,50
+9NCD,5,900,2.30,1,0.36,4,69
+10OP,5,472,1.36,0,0.56,3,54
+6K0Y,5,254,0.87,0,0.45,2,47
+4XAK,5,466,0.76,0,0.56,1,54
+7UVI,5,900,0.75,0,0.69,2,69
+8QP6,5,111,0.75,0,1.53,2,42
+5C7X,5,900,0.73,0,0.81,6,69
+9N8N,5,900,0.71,0,1.24,5,69
+3T2N,5,900,0.70,0,2.01,6,69
+8HN7,5,728,0.70,0,2.42,4,63
+7E9B,5,411,0.69,0,2.19,4,52
+7UXL,5,543,0.69,0,1.42,4,57
+3GJF,5,900,0.69,0,1.48,2,69
+9QT3,5,766,0.68,0,2.33,8,64
+9VDY,5,890,0.67,0,2.33,6,69
+9OAO,5,387,0.67,0,2.54,3,51
