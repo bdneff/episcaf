@@ -126,9 +126,14 @@ class PredictorConfig:
 @dataclass(frozen=True)
 class ExecutionConfig:
     mode: str = "inprocess"             # "inprocess" | "slurm"
-    fold_chunk_size: int = 8            # designs per fold ARRAY task — amortizes the colabfold weight
+    fold_chunk_size: int = 4            # designs per fold ARRAY task — amortizes the colabfold weight
                                         # load (tens of s). Must keep chunk x per_fold_time < fold QOS
-                                        # walltime (tune once per-fold time is measured).
+                                        # walltime. Measured on the 8UDZ canary (2026-12-03): remote MSA
+                                        # throttles at the ~8-GPU account cap → a chunk of 8 ran up to
+                                        # 1:15:38 (0 timeouts, ~45 min under the 2h axshort wall). Set to
+                                        # 4 so a straggler stays well clear of the wall over a multi-day
+                                        # 24-epitope run (worst-case ~35–40 min); costs a bit more weight
+                                        # reload, negligible since MSA is ~95% of per-fold time.
     array_concurrency_cap: int = 64     # %cap on the fold array (max tasks running at once)
     poll_seconds: int = 20             # how often the controller polls child-job state
     # generation child job (one GPU, short)
