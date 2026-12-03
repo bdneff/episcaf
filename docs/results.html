@@ -42,7 +42,9 @@ tr.dv-row{cursor:pointer}tr.dv-row:hover td{background:#f2f7ff}
 #runlist{overflow-x:auto}
 .batch-toggle{background:none;border:0;cursor:pointer;font:inherit;line-height:1;padding:0 .45em 0 0;color:#2b6cb0}
 .batch-parent td:first-child{font-weight:600}
-.batch-child td:first-child{padding-left:1.9em;color:#555}
+.batch-child td{background:#f6f9fc}
+.batch-child td:first-child{padding-left:2.4em;color:#555;position:relative}
+.batch-child td:first-child::before{content:"└─";position:absolute;left:.9em;color:#9aa7b8;font-weight:400}
 #runlist table{margin:0 0 12px}
 #runlist th,#runlist td{text-align:left;padding:8px;cursor:default}
 #runlist tr[aria-current]{background:#eef4fc}
