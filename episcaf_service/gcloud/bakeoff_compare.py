@@ -22,8 +22,10 @@ from pathlib import Path
 
 def scores_for(out_dir: Path):
     rows = {}
-    for sj in sorted(out_dir.glob("*_af2/*_scores_rank_001_*.json")):
-        did = sj.parent.name[:-4]  # strip the "_af2" suffix the fold task adds
+    # rglob so we match whether the scores land in <did>_af2/ or flat; derive the id from the
+    # filename (colabfold prefixes every output with the query name) rather than the parent dir.
+    for sj in sorted(out_dir.rglob("*scores_rank_001*.json")):
+        did = sj.name.split("_scores_rank_001")[0]
         s = json.loads(sj.read_text())
         pl = s.get("plddt")
         plddt = st.fmean(pl) if isinstance(pl, list) else float(pl if pl is not None else "nan")
