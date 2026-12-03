@@ -11,12 +11,13 @@
 #SBATCH --mem=8G                  # starts fast — it mostly sleeps polling; scoring is light numpy.
                                   # (A fat 16-core/32G reservation parked this job ~11h on a busy
                                   # partition — the whole point is short waits, so stay small.)
-#SBATCH --time=10-00:00:00        # long but cheap: the controller mostly sleeps polling child jobs. A
-                                  # big batch shares the ~8-GPU account cap, so one campaign's folds can
-                                  # take days to drain (24-epitope panel ≈ 13k folds / 8 ≈ ~6-7 days);
-                                  # the controller must outlive that or it times out mid-run (no
-                                  # resume-on-timeout yet). compute MaxTime=14d, so 10d is safe headroom.
-                                  # See docs/GEMINI_COMPUTE.md §5 (the walltime trap).
+#SBATCH --time=14-00:00:00        # the compute partition MAX; cheap because the controller mostly sleeps
+                                  # polling child jobs. A big batch shares the ~8-GPU account cap AND
+                                  # competes with other users, so effective width is ~2-8 GPUs — one
+                                  # campaign's folds can take many days to drain (24-epitope panel ≈ 13k
+                                  # folds; ~6-7 days at 8-wide, ~13 days at 2-wide). The controller must
+                                  # outlive that or it times out mid-run (no resume-on-timeout yet), so
+                                  # max out the walltime. See docs/GEMINI_COMPUTE.md §5 (walltime trap).
 #SBATCH --no-requeue
 #SBATCH --open-mode=append
 set -euo pipefail

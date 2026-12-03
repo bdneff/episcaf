@@ -95,7 +95,9 @@ the submit dir).
   9NCD) are mostly the *fast* round-1 campaigns, so they complete first.
 - **[V] You cannot lengthen a running/pending job's walltime** — `scontrol update TimeLimit=` upward is
   operator-only (`Access/permission denied`); users can only *shorten* it. So walltime must be right **at
-  submit time**: set it in the sbatch (now `10-00:00:00`) and relaunch, never patch a live job.
+  submit time**: set it in the sbatch (now `14-00:00:00`, the compute max) and relaunch, never patch a
+  live job. Effective GPU width is contention-dependent (~2–8), so a batch can drain anywhere from ~6 to
+  ~13 days — hence maxing the controller walltime.
 - **[M]** Prior lesson (`cluster-job-walltime`): size walltime from throughput + margin (the MPNN
   2h-timeout burn).
 
