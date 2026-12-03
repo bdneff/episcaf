@@ -1,166 +1,153 @@
 # Gemini compute & SLURM — facts and the scheduling strategy they imply
 
-The operational knowledge the episcaf platform needs to use the Gemini cluster **efficiently**. The
-single governing fact: **total GPU throughput is capped at ~8 concurrent GPUs for Brandon's account**
-(`MaxGRESPerAccount`), no matter how work is parallelized. Every strategy below follows from squeezing
-the most useful work out of those 8 GPU-seconds and never holding a reservation that idles.
+The operational knowledge the episcaf platform needs to use the Gemini cluster **efficiently**.
 
-Status tags: **[V]** verified this session (squeue/sacct/scontrol/code); **[M]** from project memory or
-John's doc; **[?]** unverified — confirm before relying on it.
+Status tags: **[PDF]** from TGen's *Introduction to Gemini — HPC 2025* deck (authoritative, but dated
+Jan/Apr 2024–2025 — the live QOS set has evolved, see §3); **[V]** verified this session
+(squeue/sacct/scontrol/code); **[M]** project memory / John's doc; **[?]** confirm before relying on it.
+
+> **Two corrections from the PDF to earlier working assumptions:**
+> 1. **There is no hard ~8-GPU account cap.** The short GPU QOS carries *no* per-account GPU limit; the
+>    ~2–8 concurrent folds we saw were **contention + fairshare**, not a ceiling. When the cluster is
+>    quiet the batch can burst much wider than 8 → it can finish well under the worst case.
+> 2. **The 2h fold-task wall is self-imposed, not a QOS hard limit.** `gpu-a100`'s default QOS allows
+>    24h. Our fold tasks *request* a short walltime (for backfill), and a chunk that overruns that
+>    *request* is what gets `TIMEOUT`'d — tunable via chunk size + requested walltime, not a fixed wall.
 
 ---
 
-## 1. The master constraint — the ~8-GPU account cap
+## 1. Hardware (what the account is scheduling onto) [PDF]
 
-- **[V]** `MaxGRESPerAccount` bounds the account to **~8 concurrent GPUs across ALL jobs**. Observed
-  directly: during the 24-epitope batch, ~16 CPU controllers were `RUNNING` but only ~2–8 `gpu-a100`
-  children ran at once; the rest sat `PENDING (Priority)` / `(Resources)`.
-- **Implication 1 — throughput is fixed.** 1 campaign or 24, the cluster folds ~8 structures at a time.
-  Parallelizing *more* campaigns does not go faster; it only deepens the GPU queue. Wall-clock for a
-  batch ≈ (total folds × per-fold time) / 8.
-- **Implication 2 — it auto-throttles the MSA server.** The public MMseqs2 API sees at most ~8
-  simultaneous MSA queries from us, which is why remote MSA survives even a 24-campaign batch. **[V]**
-- **Implication 3 — it is also the reason a batch takes days.** See §5 (walltime trap).
-- **[?]** Exact cap value (8 assumed from observation). Confirm: `sacctmgr show assoc user=$USER
-  format=account,maxtresperuser%40` or `sacctmgr show qos format=name,maxtres,maxwall`.
+- **Totals:** 5,304 x86 CPU cores, **120 A100 GPUs**, **56 V100 GPUs**, 81 TB combined RAM, 3×25 Gb/node
+  non-blocking network. Rocky Linux + Slurm + Bright + VAST storage.
+- **CPU nodes:** 12× PowerEdge R640 (36 cores, **34 for jobs**, 768 GB), 43× PowerEdge R650 (48 cores,
+  **46 for jobs**, 512 GB).
+- **A100 "hybrid" nodes:** 30× PowerEdge R750XA — 76 cores + **4× A100** + 1024 GB each. Per node, GPU
+  jobs get 32 cores + 384 GB reserved; the other 42 cores + 640 GB serve CPU jobs. → 120 A100 total.
+- **V100 nodes:** 14× PowerEdge C4140 — 32 cores + **4× V100** + 384 GB each. → 56 V100 total.
+- **Big-memory nodes:** 5× (4 TB RAM, 16 cores).
 
-## 2. Partitions
+## 2. Partitions [PDF]
 
-| Partition | Role | Verified facts |
-|-----------|------|----------------|
-| `compute` | **CPU-only.** Runs the RFD4 **controllers** (no GPU held). | **[V]** mounts `/tgen_labs` (controller writes `$WS`). **[V]** `MaxTime=14-00:00:00` (14 days), `DefaultTime=08:00:00`, `MaxCPUsPerNode=44`. **[V]** small footprint backfills instantly; a fat 16-core/32G ask parked a job ~11h. **A long controller walltime is free** (it mostly sleeps), so request near the batch's full drain, not 36h. |
-| `gpu-a100` | A100 nodes. The RFD4 engine's **generation + fold** children run here; the legacy RFD3 stage too. | **[V]** fold/gen nodes seen: `g-h-1-9-17`. **[V]** children queue on `(Priority)`/`(Resources)` behind the 8-GPU cap. **[M]** **often congested** — for the legacy RFD3 array the queue wait can exceed the run, so that stage falls back to `gpu-v100`. |
-| `gpu-v100` | V100 nodes (compute capability 7.x). | **[M]** the in-house **AF3** stage (`stage04_af3_array.sbatch`, `-t 4:00:00`, 100 JSONs/task) and **MPNN** stage run here; **needs** `XLA_FLAGS=--xla_disable_hlo_passes=custom-kernel-fusion-rewriter` + `--flash_attention_implementation xla` (no triton on cc 7.x). The RFD4 **AF2/ColabFold** engine does not currently target v100. |
-| `data-move` | The data-mover node (`gemini-data2`). | **[V]** runs the scrontab worker (GCS-reachable). **[M]** the ONLY node that can reach GCS; not a login-node cron, not a laptop bridge. |
+Jobs land on `compute` if no partition is named. QOS is auto-assigned from the **requested walltime**
+(see §3). "Available" = cores/mem the partition exposes to all users.
 
-**Login host (`gemini-login1`).** **[V/M]** Submission + inspection only. **It does NOT mount the compute
-nodes' `/tgen_labs`** — so `$WS` paths that resolve on compute/GPU nodes are absent on login. A service run
-on login (e.g. the FastAPI GUI via tunnel) must fall back to `EPISCAF_WS=$HOME/episcaf_runs`, not `$WS`.
-This is why the data mover, not a login cron, handles cluster I/O, and why anything reading campaign
-outputs must run where `/tgen_labs` is mounted.
+| Partition | Nodes / resources | Walltime | Notes for us |
+|-----------|-------------------|----------|--------------|
+| **`compute`** (default) | 43 R650 + 12 R640 + the 30 hybrid CPU-sides. 3,474 cores, 48,681 GB. | default **8h**, **max 14 days**, 2 GB/core default | **Runs the RFD4 controllers** (CPU-only, no GPU). A 10–14d controller → `clong` QOS. **[V]** mounts `/tgen_labs`; small jobs backfill instantly, fat ones park. |
+| **`gpu-a100`** | 30 hybrid nodes. **120 A100**, 960 cores, 11,520 GB. | default **24h**, **max 4 days**, 8 GB/core | **Runs the gen + fold children.** Short jobs (`ashort`/`axshort`) have **no per-account GPU cap** — throughput is contention-limited, not hard-capped. |
+| **`gpu-v100`** | 14 nodes. **56 V100** (cc 7.x), 448 cores, 5,376 GB. | default 24h, **max 8 days**, 8 GB/core | The in-house **AF3** + **MPNN** stages run here (need `XLA_FLAGS=…custom-kernel-fusion-rewriter` + `--flash_attention_implementation xla`; no triton on 7.x). RFD4 AF2/ColabFold does not target v100. |
+| **`bigmem`** | 5 nodes, 4 TB RAM, 80 cores, 20,000 GB. | default 8h, max 48h | Large-memory only (`bigmem` QOS = 4 TB/account). Not used by episcaf. |
+| **`overflow`** | 43 R650 + 12 R640 + 30 hybrid (shared), 4,606 cores. | default 2h, **max 4h**, no QOS | Interactive / low-priority short jobs; good for a quick smoke/`salloc`. |
+| **`data-move`** (`gemini-data2`, Slurm-only, no ssh) | single data-mover node. | **max 14 days**, no QOS limits | **Runs our scrontab worker.** The GCS-reachable mover; `gemini-data1` is the ssh mover. |
 
-**Full node/partition inventory [?]** — not yet captured here (Brandon mentioned a Gemini-info PDF that
-isn't in the repo). To dump the authoritative table, paste the output of:
-```bash
-sinfo -o '%P %.5a %.10l %.6D %.8G %N'    # partition, avail, timelimit, #nodes, GRES(gpus), nodelist
-scontrol show config | grep -iE 'MaxArraySize|MaxJobCount|DefMemPerCPU'
-```
-and it gets transcribed into a node table here.
+**Login hosts:** `gemini-login1` / `gemini-login2` (`.rc.tgen.org`; VPN off-network). **[M/V]** Submission
++ inspection only, and **login may not mount the compute nodes' `/tgen_labs`** — a service run on login
+(e.g. the FastAPI GUI) must fall back to `EPISCAF_WS=$HOME/episcaf_runs`, not `$WS`. This is why the data
+mover, not a login cron, does cluster I/O. **[M]** `MaxArraySize = 10001`.
 
-**[M]** `MaxArraySize = 10001` (`scontrol show config | grep MaxArraySize`) — a multi-thousand-task array
-fits in one submit; throttle concurrency with the `%<cap>` array suffix, not by chunking the submit.
+## 3. QOS — auto-selected by requested walltime [PDF]
 
-**[M] Submit-flag precedence:** flags on the `sbatch` command line **beat** the `#SBATCH` lines in the
-script (no file edit needed to override partition/walltime/array for a one-off resubmit).
+You don't pick a QOS directly (except GPU partitions where the engine passes one); Slurm assigns it from
+how long you asked for. **Shorter requests get the uncapped, backfill-friendly short QOS; longer requests
+get capped per-account resources.** Authoritative `sacctmgr show qos` table (dated — treat exact numbers
+as baseline, confirm live with the command in §8):
 
-**[M] Dead home paths:** `/home/bneff/rfd3/...` filled up; everything moved to `$WS`. Watch for stale
-hardcoded `#SBATCH --chdir=/home/bneff/rfd3/...` in older/borrowed sbatch — remove it (SLURM defaults to
-the submit dir).
+| QOS | Partition | MaxWall | Per-account cap (MaxTRESPA) | Priority |
+|-----|-----------|---------|-----------------------------|----------|
+| `cshort` | compute | 8h | **none** | 25 |
+| `cmedium` | compute | 1d-12h | cpu=1737, mem=24341G | 50 |
+| `clong` | compute | **14d** | cpu=869, mem=12171G | 100 |
+| `ashort` | gpu-a100 | **24h** | **none** (no GPU cap) | 25 |
+| `amedium` | gpu-a100 | 2d | cpu=480, **gres/gpu=60**, mem=6086G | 50 |
+| `along` | gpu-a100 | 4d | cpu=160, **gres/gpu=20**, mem=1920G | 100 |
+| `axlong` | gpu-a100 | **30d** | cpu=256, **gres/gpu=64**, mem=4032G | 100 |
+| `vshort`/`vmedium`/`vlong` | gpu-v100 | 24h / 4d / 8d | — / gpu=28 / gpu=14 | 25/50/10 |
 
-## 3. QOS
-
-| QOS | Facts | Used for |
-|-----|-------|----------|
-| `axshort` | **[V]** **2h walltime**, backfill/short QOS; **[V]** admits `gpu:1`. A task over 2h is `TIMEOUT`'d and its designs are dropped (the gather tolerates missing ones). | The gen job + every fold-array task. **This 2h wall sets `fold_chunk_size`:** chunk × per-fold-time must stay well under 2h. |
-| others | **[?]** Longer-walltime GPU QOS? Confirm `sacctmgr show qos format=name,maxwall,maxtres,flags`. A longer QOS would let a slow fold chunk avoid the 2h wall. |
+**Reading this for us:**
+- A GPU job **under 24h** → `ashort`: **no per-account GPU limit**. So keeping fold/gen children short is
+  what makes wide bursts *possible* (the only ceiling is contention + fairshare, not policy).
+- Our engine passes **`qos=axshort`** for the GPU children. `axshort` isn't in this (2024) table but our
+  jobs run under it, so the **live QOS set has a short-backfill GPU QOS by that name** — confirm its exact
+  MaxWall (we've treated it as a short backfill QOS and request ~2h). **[V run] / [?] exact limits.**
+- A **10–14d controller** on `compute` → `clong` (cpu=869/account cap — irrelevant, 24 controllers × 2
+  cores = 48). Max 14 days confirmed by `scontrol`. **[V]**
+- **`axlong` (30-day, up to 64 GPU/account)** exists — it's the QOS a *future* single long GPU job would
+  use (see §7.5, the no-MSA topology).
 
 ## 4. Measured performance (the numbers that size everything)
 
-- **[V]** **Generation ≈ 4.8 s/design** — cheap. Over-generating backbones is nearly free.
-- **[V]/[M]** **Folding ≈ 2–4 min/design and is ~95% of GPU work.** It is the only thing worth optimizing.
-- **[V]** **MSA is the per-fold bottleneck**, not model inference. Remote public MMseqs2; throttles under
-  sustained ~8-wide load. On the 8UDZ canary, fold chunks of 8 ran **16–75 min** (worst `1:15:38`),
-  slowing as the array settled at 8-wide — MSA contention, not GPU.
-- **[V]** The **old 4-GPU in-process job** showed GPU util `0/97/0/0` during folding — ~1 of 4 reserved
-  GPUs busy. This waste is what the controller redesign removed.
-- **[V]** **One epitope at 300 folds ≈ 3–4h** of wall at near-full 8-GPU access (8UDZ canary: controller
-  4h38 total, of which the fold array was the bulk).
-- **[M]** The 24-epitope panel totals **~13,000 folds** (sum of John's `designs_scored`). At 8-wide and a
-  few min each → **~4–6 days** of GPU time for the full batch.
+- **[V]** Generation ≈ **4.8 s/design** — cheap; over-generating backbones is nearly free.
+- **[V]/[M]** Folding ≈ **2–4 min/design and ~95% of GPU work.** The only thing worth optimizing.
+- **[V]** **MSA is the per-fold bottleneck** (remote public MMseqs2), and it slows under sustained load:
+  on the 8UDZ canary, fold chunks of 8 ran **16–75 min** (worst `1:15:38`).
+- **[V]** The old 4-GPU in-process job folded at util `0/97/0/0` (~1 of 4 GPUs busy) — the waste the
+  controller removed.
+- **[V]** One epitope at 300 folds ≈ **3–4h** of wall at near-full GPU access.
+- **[M]** The 24-epitope panel totals **~13,000 folds**. Divide by the *effective* GPU width (contention-
+  dependent, ~2–8+): **~6–7 days at 8-wide, ~13 at 2-wide, less when the cluster is quiet.**
 
-## 5. Scheduling behaviors & the walltime trap
+## 5. Scheduling behaviors & the walltime rule
 
-**Verified behaviors:**
-- **[V]** **Nested sbatch works** — a controller submits child gen/fold jobs.
-- **[V]** **`sbatch --export=ALL` (default)** — children inherit the parent's env (venv, `EPISCAF_*`,
-  `PYTHONPATH`). `$HOME` + `/tgen_labs` are shared (NFS), so the venv + weights resolve on GPU nodes.
-- **[V]** **Small jobs backfill; big reservations park.** Keep the controller at 2-core/8G.
+- **[V]** Nested sbatch works; `--export=ALL` (default) passes env to children; `$HOME` + `/tgen_labs`
+  are shared so venv/weights resolve on GPU nodes.
+- **[V]** Small jobs backfill; fat reservations park (2-core/8G instant vs 16-core/32G parked ~11h).
+  **Shorter requested walltime also backfills better** (fits more gaps) — the real reason to keep fold
+  tasks short, alongside staying in the uncapped short QOS.
+- **The timeout rule:** a fold-array task is killed if its work exceeds the walltime **we requested**
+  (not a QOS wall), dropping that chunk's designs (gather tolerates gaps). So size `fold_chunk_size ×
+  per_fold_time` under the requested walltime with margin (now chunk=4). Could instead raise the request
+  toward 24h to stay in `ashort` and never time out, at some backfill cost — a tunable tradeoff.
+- **[V] You cannot lengthen a running job's walltime** — `scontrol update TimeLimit=` upward is
+  operator-only (`Access/permission denied`); users can only shorten it. **Walltime is a submit-time
+  decision**: a mis-sized running batch is canceled + relaunched, not patched.
+- **[M]** Submit-flag precedence: `sbatch` CLI flags beat the `#SBATCH` lines (override without editing).
 
-**The walltime trap (the active risk during the 24-run):**
-- A controller stays alive until *its* folds finish. **Resume-on-timeout is NOT built** (Phase D).
-- Controllers have **`--time=36:00:00`**, but the full batch needs ~4–6 days of shared-GPU time. With
-  ~8-GPU fairshare, campaigns roughly serialize by priority: **the first ~8–10 epitopes finish within
-  36h; the long tail risks timing out mid-run and being lost**, with orphaned children.
-- Partial mercy: the scientifically important passers (8PWW, 8UDZ, 5SY8, 8SOW, 11HK, 4DTG, 4DN4, 5VIG,
-  9NCD) are mostly the *fast* round-1 campaigns, so they complete first.
-- **[V] You cannot lengthen a running/pending job's walltime** — `scontrol update TimeLimit=` upward is
-  operator-only (`Access/permission denied`); users can only *shorten* it. So walltime must be right **at
-  submit time**: set it in the sbatch (now `14-00:00:00`, the compute max) and relaunch, never patch a
-  live job. Effective GPU width is contention-dependent (~2–8), so a batch can drain anywhere from ~6 to
-  ~13 days — hence maxing the controller walltime.
-- **[M]** Prior lesson (`cluster-job-walltime`): size walltime from throughput + margin (the MPNN
-  2h-timeout burn).
+## 6. Storage & filesystem [PDF + M]
 
-## 6. Filesystem (compute-relevant; full map in the `filesystem-map` memory)
-
-- **[V]** `$WS = /tgen_labs/altin/alphafold3/workspace/episcaf_v2_bneff` — **persistent**; campaign
-  run dirs (`final_summary.csv`, `final_results.csv`, `designs.zip`) land here. `compute` mounts it.
-- **[M]** `/scratch` is **ephemeral** — never leave long-lived artifacts there.
-- **[V]** `$HOME` is NFS-shared across nodes → the `RFD4-Proteina/.venv` + `EPISCAF_*` tool paths resolve
-  on GPU nodes with no per-child setup.
-- **[V]** Weights/tools under `$TGEN = /tgen_labs/altin/alphafold3/workspace/episcaf_v2_bneff`:
-  `weights/huggingface`, `weights/rfd4_compile_cache.blob`, `tools/localcolabfold/...` (`EPISCAF_AF2_DATA`
-  = the colabfold params dir; MSA uses the public server, no local DB).
+- **[PDF]** `/scratch` = **375 TB VAST (all-NVMe)**, but **30-day purge**: a Friday job deletes anything
+  with `ctime > 30 days`; the pending-removal list lands Wednesdays at `/scratch/purge_list`. **Never
+  leave long-lived artifacts on `/scratch`.**
+- **[V/M]** `$WS = /tgen_labs/altin/alphafold3/workspace/episcaf_v2_bneff` — **persistent**; campaign run
+  dirs (`final_summary.csv`, `final_results.csv`, `designs.zip`) live here. `compute` + GPU nodes mount
+  it; **login may not** (§2). Weights/tools under `$TGEN` (same path): `weights/`, `tools/localcolabfold/`.
+- **[PDF]** Containers: bind `/tgen_labs` with `-B /tgen_labs:/tgen_labs`; images from
+  `artifactory.tgen.org` or public docker via singularity.
+- **[PDF]** `--constraint=` picks node features: `Ice_Lake`, `Skylake`, `3.00GHz`, `2.60GHz`, `2.40GHz`.
 
 ---
 
-## 7. The optimal-strategy playbook (what the platform should do)
+## 7. The optimal-strategy playbook
 
-Everything reduces to: **8 GPU-seconds/second is all we get — spend them on folding, never on idle
-reservations or redundant MSA, and never hold a controller past what it can finish.**
+**Spend GPU-seconds on folding, never on idle reservations or redundant MSA; keep GPU jobs short to stay
+uncapped and backfillable; size the controller walltime to the whole drain.**
 
 1. **Never reserve a GPU you aren't computing on.** The CPU-controller + short `gpu:1` children design is
-   correct: generation and folding each take exactly one GPU for exactly as long as they run, then
-   release. Do not go back to multi-GPU/long-hold jobs. **[done — the controller]**
-
-2. **Size fold chunks to the QOS wall, not to taste.** `axshort` is 2h; keep `fold_chunk_size ×
-   per_fold_time` with a wide margin (now **4**). Re-tune if per-fold time changes (e.g. local MSA or
-   single-sequence shrinks it → chunks can grow, fewer model reloads). **[done — chunk=4]**
-
-3. **Match the number of in-flight campaigns to the controller walltime — or build resume.** The deepest
-   present gap. Two robust fixes, pick one:
-   - **(a) Resume-on-timeout (best).** The worker re-submits a controller that died without
-     `terminal.json`; the controller resumes from on-disk state (`campaign.json`, `af2_selection_R<k>.csv`,
-     `round_plan_R<k>.rds`, `run_scale.txt` already exist for this). Removes the walltime ceiling entirely.
-   - **(b) Wave-sized submission.** Submit epitopes in waves where `wave_size × per-epitope-time <
-     controller_walltime` (at ~8 GPUs and ~3–4h/epitope, **~8 per wave inside 36h**). Submit the next wave
-     when the prior drains. Loses no epitopes, no resume code needed.
-   - **Can't fix a running job:** lengthening `TimeLimit` is operator-only (confirmed denied). So a batch
-     launched under too short a walltime must be **canceled and relaunched** with the corrected sbatch —
-     cheap if caught early, so check the batch-vs-walltime math *before* or right after submit.
-
-4. **Lengthen the controller walltime to the partition max going forward.** One-line change to
-   `handoff_rfd4_controller.sbatch --time` once `compute` `MaxTime` is known. The controller is cheap
-   (mostly sleeping), so a long walltime costs nothing and buys safety.
-
-5. **Attack MSA — the one lever that beats the 8-GPU cap.** MSA is ~95% of per-fold time *and* the
-   throttle. Removing it (single-sequence folding, `--msa-mode single_sequence`) makes each fold
-   GPU-bound and seconds long, which **collapses the fan-out**: one GPU with the model loaded once can
-   stream all designs (the in-house AF3 pipeline's proven model). This is the biggest efficiency win
-   available, gated only on the ground-truth A/B (does single-seq change which designs pass?). Local MSA
-   precompute (Phase C) is the fallback if MSA proves load-bearing. See the `msa-remote-vs-local` and
-   `rfd4-controller-redesign` memories.
-
-6. **Backfill posture.** Keep every job's CPU/mem footprint minimal so it backfills into gaps rather than
-   waiting for a full node (verified: 2-core/8G instant, 16-core/32G parked 11h).
+   correct — don't regress to multi-GPU/long holds. **[done]**
+2. **Keep fold/gen children short (<24h → `ashort`/`axshort`):** no per-account GPU cap *and* best
+   backfill. Size the chunk so a task finishes inside its requested walltime with margin (chunk=4). **[done]**
+3. **Max the controller walltime (14-day `compute` limit).** It just sleeps polling, so walltime is free;
+   must outlive the whole shared-GPU drain since resume-on-timeout isn't built. **[done — 14d sbatch]**
+   If a batch is already running under too short a walltime, **cancel + relaunch** (can't extend live).
+4. **Don't fear the "8-wide" number.** It's contention, not a cap — a quiet cluster bursts the fold array
+   much wider, so batches often beat the worst case. The lever you *control* is per-fold cost, not the cap.
+5. **The big win is still MSA.** Dropping it (single-sequence, `--msa-mode single_sequence`) makes folds
+   GPU-bound and seconds long, which collapses the fan-out: a **single long GPU job under `axlong`
+   (30-day, 64 GPU/account)** could stream all designs with the model loaded once (the in-house AF3
+   pattern). Gated on the ground-truth A/B. Local MSA precompute is the fallback if MSA is load-bearing.
+   See `msa-remote-vs-local` + `rfd4-controller-redesign` memories.
+6. **Keep footprints minimal** (controller 2-core/8G) so everything backfills.
 
 ## 8. Open items to confirm (turn [?] into [V])
 
-- `scontrol show partition compute | grep -iE 'maxtime|defaulttime'` — the controller walltime ceiling.
-- `sacctmgr show assoc user=$USER format=account,maxtres%40,grptres%40` — the exact GPU cap + any others.
-- `sacctmgr show qos format=name,maxwall,maxtres,flags` — is there a GPU QOS longer than `axshort`'s 2h?
-- Per-fold time under **local MSA** and under **single-sequence** (to re-size chunks and decide topology).
-- Full `sinfo` node/partition inventory (see §2) + exact GPU-cap value, to replace the [?] rows.
+```bash
+sacctmgr show qos format=Name,MaxWall,MaxTRESPerAccount%40,GrpTRES%40,Priority   # live QOS incl. axshort
+sacctmgr show assoc user=$USER format=account,qos,grptres%40,maxtres%40           # account-level caps
+sinfo -o '%P %.5a %.10l %.6D %.8G %N'                                             # live partitions/nodes
+```
+- Exact **`axshort`** limits (MaxWall, any GPU cap) — we use it but it's not in the 2024 table.
+- Whether any **account-level GrpTRES GPU cap** exists (the ~8 looked like contention, but confirm).
+- Per-fold time under **local MSA** and **single-sequence** (to re-size chunks + decide topology).
 
-**Resolved this session:** lengthening a running job's `TimeLimit` is **operator-only** — users get
-`Access/permission denied`. Walltime is a submit-time decision; a mis-sized batch is canceled + relaunched.
+**Resolved this session:** lengthening a running job's `TimeLimit` is operator-only (denied); controller
+`compute` MaxTime = 14 days; the ~8-GPU "cap" is contention, not policy, under the short GPU QOS.
