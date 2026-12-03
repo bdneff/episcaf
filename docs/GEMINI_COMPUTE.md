@@ -70,8 +70,13 @@ as baseline, confirm live with the command in §8):
 - Our engine passes **`qos=axshort`** for the GPU children. `axshort` isn't in this (2024) table but our
   jobs run under it, so the **live QOS set has a short-backfill GPU QOS by that name** — confirm its exact
   MaxWall (we've treated it as a short backfill QOS and request ~2h). **[V run] / [?] exact limits.**
-- A **10–14d controller** on `compute` → `clong` (cpu=869/account cap — irrelevant, 24 controllers × 2
-  cores = 48). Max 14 days confirmed by `scontrol`. **[V]**
+- A **10–14d controller** on `compute` → `clong`. **[V] The `clong` trap:** `clong` has the *smallest*
+  total CPU pool of the compute QOS (`GrpTRES cpu=1216`, shared cluster-wide) vs `cmedium` 2606 vs
+  `cshort` unlimited. Observed live: extra controllers queue on **`QOSGrpCpuLimit`** when that pool is
+  full of everyone's long jobs. It's a **launch throttle, not a failure** — pending controllers start as
+  the pool frees, each with a fresh clock from its own start, and staggered starts harmlessly match the
+  ~8-GPU contention. But it means **maxing the walltime has a cost**: there is *no* compute walltime that
+  both outlives a multi-day drain *and* avoids a constrained QOS (long → scarce `clong`).
 - **`axlong` (30-day, up to 64 GPU/account)** exists — it's the QOS a *future* single long GPU job would
   use (see §7.5, the no-MSA topology).
 
@@ -126,9 +131,15 @@ uncapped and backfillable; size the controller walltime to the whole drain.**
    correct — don't regress to multi-GPU/long holds. **[done]**
 2. **Keep fold/gen children short (<24h → `ashort`/`axshort`):** no per-account GPU cap *and* best
    backfill. Size the chunk so a task finishes inside its requested walltime with margin (chunk=4). **[done]**
-3. **Max the controller walltime (14-day `compute` limit).** It just sleeps polling, so walltime is free;
-   must outlive the whole shared-GPU drain since resume-on-timeout isn't built. **[done — 14d sbatch]**
-   If a batch is already running under too short a walltime, **cancel + relaunch** (can't extend live).
+3. **Controller walltime is a real tradeoff, not just "max it."** Long enough to outlive the drain
+   (>36h) forces `clong`, whose tiny shared CPU pool throttles controller *launch* (`QOSGrpCpuLimit`).
+   Current choice: 14d (accept the launch throttle — it's harmless, controllers stagger in). Can't
+   extend a live job, so a mis-sized running batch is canceled + relaunched.
+   **The real fix is #3b — build resume-on-timeout (Phase D):** controllers then request a *short*
+   walltime (`cmedium`/`cshort` — large/unlimited CPU pool, instant start, no `clong` throttle), and the
+   worker resubmits a controller that died without `terminal.json` to resume from on-disk state
+   (`campaign.json`, `af2_selection_R<k>.csv`, `round_plan_R<k>.rds`, `run_scale.txt` already persist).
+   This removes both the walltime ceiling *and* the launch throttle — the clean end state.
 4. **Don't fear the "8-wide" number.** It's contention, not a cap — a quiet cluster bursts the fold array
    much wider, so batches often beat the worst case. The lever you *control* is per-fold cost, not the cap.
 5. **The big win is still MSA.** Dropping it (single-sequence, `--msa-mode single_sequence`) makes folds
