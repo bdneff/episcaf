@@ -6,13 +6,18 @@ Status tags: **[PDF]** from TGen's *Introduction to Gemini — HPC 2025* deck (a
 Jan/Apr 2024–2025 — the live QOS set has evolved, see §3); **[V]** verified this session
 (squeue/sacct/scontrol/code); **[M]** project memory / John's doc; **[?]** confirm before relying on it.
 
-> **Two corrections from the PDF to earlier working assumptions:**
-> 1. **There is no hard ~8-GPU account cap.** The short GPU QOS carries *no* per-account GPU limit; the
->    ~2–8 concurrent folds we saw were **contention + fairshare**, not a ceiling. When the cluster is
->    quiet the batch can burst much wider than 8 → it can finish well under the worst case.
+> **Corrections / confirmations from the PDF + live observation:**
+> 1. **There IS a hard ~8-GPU account cap — confirmed live.** `squeue` showed exactly 8 GPU children
+>    `RUNNING` and the rest `PENDING (MaxGRESPerAccount)`. This is an **account-level `GrpTRES gres/gpu`
+>    (~8)**, *separate* from the QOS (the short GPU QOS itself has no GPU limit). Contention/fairshare
+>    can keep you *below* 8, but **8 is the ceiling** → a 24-epitope batch (~13k folds) is bounded at
+>    ~8-wide → **~6–7 days** best case, longer under contention. (An earlier note here wrongly called the
+>    ~8 "just contention" after seeing only 2 run — the `MaxGRESPerAccount` reason settles it: real cap.)
 > 2. **The 2h fold-task wall is self-imposed, not a QOS hard limit.** `gpu-a100`'s default QOS allows
 >    24h. Our fold tasks *request* a short walltime (for backfill), and a chunk that overruns that
 >    *request* is what gets `TIMEOUT`'d — tunable via chunk size + requested walltime, not a fixed wall.
+> 3. **Canceled jobs don't hold resources against the caps.** SLURM frees a job's TRES on cancellation;
+>    they only leave a small, decaying hit to **fairshare priority** (not a hard limit).
 
 ---
 
@@ -35,7 +40,7 @@ Jobs land on `compute` if no partition is named. QOS is auto-assigned from the *
 | Partition | Nodes / resources | Walltime | Notes for us |
 |-----------|-------------------|----------|--------------|
 | **`compute`** (default) | 43 R650 + 12 R640 + the 30 hybrid CPU-sides. 3,474 cores, 48,681 GB. | default **8h**, **max 14 days**, 2 GB/core default | **Runs the RFD4 controllers** (CPU-only, no GPU). A 10–14d controller → `clong` QOS. **[V]** mounts `/tgen_labs`; small jobs backfill instantly, fat ones park. |
-| **`gpu-a100`** | 30 hybrid nodes. **120 A100**, 960 cores, 11,520 GB. | default **24h**, **max 4 days**, 8 GB/core | **Runs the gen + fold children.** Short jobs (`ashort`/`axshort`) have **no per-account GPU cap** — throughput is contention-limited, not hard-capped. |
+| **`gpu-a100`** | 30 hybrid nodes. **120 A100**, 960 cores, 11,520 GB. | default **24h**, **max 4 days**, 8 GB/core | **Runs the gen + fold children.** The QOS has no GPU limit, but the **account has a hard ~8-GPU cap** (`MaxGRESPerAccount`, observed live). Contention can hold you below 8; 8 is the ceiling. |
 | **`gpu-v100`** | 14 nodes. **56 V100** (cc 7.x), 448 cores, 5,376 GB. | default 24h, **max 8 days**, 8 GB/core | The in-house **AF3** + **MPNN** stages run here (need `XLA_FLAGS=…custom-kernel-fusion-rewriter` + `--flash_attention_implementation xla`; no triton on 7.x). RFD4 AF2/ColabFold does not target v100. |
 | **`bigmem`** | 5 nodes, 4 TB RAM, 80 cores, 20,000 GB. | default 8h, max 48h | Large-memory only (`bigmem` QOS = 4 TB/account). Not used by episcaf. |
 | **`overflow`** | 43 R650 + 12 R640 + 30 hybrid (shared), 4,606 cores. | default 2h, **max 4h**, no QOS | Interactive / low-priority short jobs; good for a quick smoke/`salloc`. |
@@ -65,8 +70,9 @@ as baseline, confirm live with the command in §8):
 | `vshort`/`vmedium`/`vlong` | gpu-v100 | 24h / 4d / 8d | — / gpu=28 / gpu=14 | 25/50/10 |
 
 **Reading this for us:**
-- A GPU job **under 24h** → `ashort`: **no per-account GPU limit**. So keeping fold/gen children short is
-  what makes wide bursts *possible* (the only ceiling is contention + fairshare, not policy).
+- A GPU job **under 24h** → `ashort`: no *QOS* GPU limit, but the **account's `MaxGRESPerAccount` (~8)**
+  still binds. Keeping children short wins on backfill + avoids the capped medium/long QOS, but the ~8
+  account ceiling is the real throughput wall — plan drains around ~8-wide.
 - Our engine passes **`qos=axshort`** for the GPU children. `axshort` isn't in this (2024) table but our
   jobs run under it, so the **live QOS set has a short-backfill GPU QOS by that name** — confirm its exact
   MaxWall (we've treated it as a short backfill QOS and request ~2h). **[V run] / [?] exact limits.**
@@ -140,8 +146,9 @@ uncapped and backfillable; size the controller walltime to the whole drain.**
    worker resubmits a controller that died without `terminal.json` to resume from on-disk state
    (`campaign.json`, `af2_selection_R<k>.csv`, `round_plan_R<k>.rds`, `run_scale.txt` already persist).
    This removes both the walltime ceiling *and* the launch throttle — the clean end state.
-4. **Don't fear the "8-wide" number.** It's contention, not a cap — a quiet cluster bursts the fold array
-   much wider, so batches often beat the worst case. The lever you *control* is per-fold cost, not the cap.
+4. **Plan drains around ~8-wide.** The account `MaxGRESPerAccount` (~8) is a real hard ceiling (confirmed
+   live), so ~13k folds ≈ ~6–7 days best case, longer under contention. The lever you *control* isn't the
+   cap — it's **per-fold cost** (MSA), which is why #5 is the real win.
 5. **The big win is still MSA.** Dropping it (single-sequence, `--msa-mode single_sequence`) makes folds
    GPU-bound and seconds long, which collapses the fan-out: a **single long GPU job under `axlong`
    (30-day, 64 GPU/account)** could stream all designs with the model loaded once (the in-house AF3
@@ -157,8 +164,11 @@ sacctmgr show assoc user=$USER format=account,qos,grptres%40,maxtres%40         
 sinfo -o '%P %.5a %.10l %.6D %.8G %N'                                             # live partitions/nodes
 ```
 - Exact **`axshort`** limits (MaxWall, any GPU cap) — we use it but it's not in the 2024 table.
-- Whether any **account-level GrpTRES GPU cap** exists (the ~8 looked like contention, but confirm).
+- Exact value of the **account `MaxGRESPerAccount`** GPU cap (observed ~8; confirm with the `sacctmgr
+  show assoc` line above).
 - Per-fold time under **local MSA** and **single-sequence** (to re-size chunks + decide topology).
 
 **Resolved this session:** lengthening a running job's `TimeLimit` is operator-only (denied); controller
-`compute` MaxTime = 14 days; the ~8-GPU "cap" is contention, not policy, under the short GPU QOS.
+`compute` MaxTime = 14 days; **there IS a hard ~8-GPU account cap** (`MaxGRESPerAccount`, confirmed live
+by the pending reason — not merely contention); canceled jobs free their TRES immediately (they only
+dent fairshare priority).
