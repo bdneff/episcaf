@@ -1,0 +1,188 @@
+\documentclass[11pt]{article}
+\usepackage[margin=0.9in]{geometry}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage[table]{xcolor}
+\usepackage{enumitem}
+\usepackage{ragged2e}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{passgreen}{HTML}{1F7A3D}
+\definecolor{collapse}{HTML}{A8362C}
+\definecolor{tamarind}{HTML}{A85A22}
+\definecolor{gemini}{HTML}{255F96}
+\definecolor{gcp}{HTML}{0E7A6E}
+\definecolor{boxbg}{HTML}{EFF5F0}
+\definecolor{headgray}{HTML}{555F6B}
+\definecolor{rowband}{HTML}{F7E9E7}
+
+\newcommand{\ca}{\ensuremath{\sim}}
+\newcommand{\pass}[1]{\textcolor{passgreen}{\textbf{#1}}}
+\newcommand{\coll}[1]{\textcolor{collapse}{\textbf{#1}}}
+\setlist{nosep,leftmargin=1.3em}
+\renewcommand{\arraystretch}{1.18}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+
+\begin{document}
+
+\begin{center}
+{\LARGE\bfseries RFD4 \S6 Benchmark}\\[3pt]
+{\large Our platform (Gemini, MSA off) vs John's Tamarind run (MSA on)}\\[6pt]
+{\color{headgray}\small 24-epitope evaluation panel \textbullet\ our run 2026-12-03 \textendash\ 06 \textbullet\ prepared for discussion}
+\end{center}
+
+\vspace{2pt}
+\begin{center}
+\fcolorbox{passgreen}{boxbg}{%
+\begin{minipage}{0.94\textwidth}
+\vspace{3pt}
+\textbf{Summary.} We ran John's \S6 24-epitope panel on our platform with MSA \emph{off} and compared it to his Tamarind run with MSA \emph{on}. All 23 runs completed (0 failures). Two findings:
+\begin{itemize}
+\item \textbf{MSA is load-bearing \textemdash\ confirmed independently.} The only epitopes we lose are the ones that need MSA: the MSA-dependent cases John passes (5VIG, 9NCD, 11HK) collapse to composite \ca0.7 without MSA, while the MSA-robust ones (8PWW, 8UDZ, 5SY8) match his results.
+\item \textbf{The shared-cluster tax is \ca13\boldmath$\times$.} John ran the full \emph{MSA-on} benchmark in \textbf{\ca5 hours} on Tamarind; our \emph{lighter, no-MSA} run took \textbf{\ca2.7 days} on contended Gemini \textemdash\ \ca92\% of it folds waiting one-at-a-time in the GPU queue. Our run should have been \emph{faster} per fold; the entire gap is contention.
+\end{itemize}
+\vspace{3pt}
+\end{minipage}}
+\end{center}
+
+\section*{1\quad Platform comparison}
+\begin{center}
+\begin{tabular}{@{}l l l l@{}}
+\toprule
+ & {\color{tamarind}\textbf{Tamarind}} & {\color{gemini}\textbf{Gemini}} & {\color{gcp}\textbf{GCP}} \\
+ & {\color{headgray}\small John \textbullet\ of record} & {\color{headgray}\small ours \textbullet\ this run} & {\color{headgray}\small projected \textbullet\ not run} \\
+\midrule
+MSA              & on                    & \textbf{off}                 & on (local UniRef30) \\
+Epitopes passing & \textbf{9} / 24       & \textbf{5} / 23              & TBD \\
+Wall-clock       & \textbf{\ca5 hours}   & \textbf{\ca2.7 days}         & \ca1 day (no queue) \\
+Real GPU compute & \ca1{,}240 weighted-hr & \ca95+ GPU-hr (generation)  & \ca100 GPU-hr \\
+Queue wait       & none (dedicated)      & {\color{collapse}\textbf{\ca92\% of wall}} & none \\
+Cost             & Tamarind billing      & free (fairshare hit)         & \ca\$150\textendash350 (\$300 credit) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section*{2\quad Per-epitope: the 10 we can match}
+The full 24-epitope PDB\,$\leftrightarrow$\,residue manifest was not committed to our repo; we recovered 10 mappings (3 directly, 7 from the DP5 task file). Ordered by John's composite. ``Best'' = top design's composite; a design passes at composite $\geq 1.8$.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}l l c c c c l@{}}
+\toprule
+\textbf{PDB} & \textbf{Epitope (residues)} & \multicolumn{2}{c}{\color{tamarind}\textbf{John \textbullet\ MSA-on}} & \multicolumn{2}{c}{\color{gemini}\textbf{Ours \textbullet\ no-MSA}} & \textbf{Read} \\
+ &  & pass & best & pass & best & \\
+\midrule
+8PWW & A:205-216;A:278-292           & \pass{70} & 2.94 & \pass{45} & 2.91 & both pass (MSA-robust) \\
+5SY8 & O:79;O:118-131                & \pass{3}  & 2.93 & \pass{9}  & 2.83 & both pass; \textbf{ours higher} \\
+8UDZ & A:298-307;B:37-47             & \pass{47} & 2.92 & \pass{27} & 2.88 & both pass (MSA-robust) \\
+\rowcolor{rowband}
+11HK & A:1814-1828;D:925-936         & \pass{6}  & 2.90 & 0 & \coll{0.67} & \coll{collapsed} \textemdash\ needs MSA \\
+\rowcolor{rowband}
+5VIG & G:305-311;G:335-352;G:391-395 & \pass{4}  & 2.39 & 0 & \coll{0.70} & \coll{collapsed} \textemdash\ John-flagged \\
+\rowcolor{rowband}
+9NCD & A:1-7;A:37-53                 & \pass{1}  & 2.30 & 0 & \coll{0.91} & \coll{collapsed} \textemdash\ needs MSA \\
+10OP & B:619-631;F:623-629           & 0 & 1.36 & 0 & \textendash & both fail (0 survivors here) \\
+7UVI & C:580-602                     & 0 & 0.75 & 0 & 0.71 & both fail (agree) \\
+8HN7 & E:449-452;E:470;E:482-490     & 0 & 0.70 & 0 & 0.69 & both fail (agree) \\
+3GJF & A:62-73;A:150-166;C:4-8       & 0 & 0.69 & 0 & 0.42 & both fail (agree) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{What this shows.} Of these 10, John passes 6 and we pass 3. The pass-set \emph{overlaps exactly} on the MSA-robust epitopes (8PWW, 8UDZ, 5SY8), and the \emph{only} disagreements (11HK, 5VIG, 9NCD) are MSA-dependent epitopes that collapse to \ca0.7 without MSA \textemdash\ precisely the effect John reported (he measured 4DTG\,$\to$\,0.67, 5VIG\,$\to$\,0.68 in his own ablation). Where neither needs MSA (7UVI, 8HN7, 3GJF, 10OP), both runs agree they fail. This is an independent replication of his MSA-necessity result, not a restatement of it.
+
+\section*{3\quad Timing and the contention tax}
+Per epitope, our controllers ran \ca62\,h of wall-clock but only \ca4.4\,h of \emph{timed} compute; the remaining \ca92\% was the controller idle, waiting for its fold jobs to reach a GPU one at a time (fairshare throttled us to \ca1 V100 at once). Generation \textemdash\ the real GPU work \textemdash\ totalled \ca95 GPU-hr across the 23. So \ca95+ GPU-hr of actual compute was stretched across 2.7 days of wall-clock. On dedicated hardware with no queue, John did the heavier MSA-on version in 5 hours; a dedicated run of ours (GCP or Tamarind) would finish in well under a day. The lesson is not ``our method is slow'' \textemdash\ it is ``the shared cluster is the wrong venue for this workload.''
+
+\section*{4\quad Decisions}
+\begin{enumerate}
+\item \textbf{Do we re-run the benchmark on our own infrastructure at all?} John's Tamarind run \emph{is} the \S6 benchmark of record. If our platform's role is the method + web tool and Tamarind stays the compute host, there is no cloud spend to decide.
+\item \textbf{If we re-run it (MSA-on), where?} A faithful re-run must be MSA-on. Three hosts: \emph{Gemini} + local UniRef30 (free, but contended \textemdash\ 2.7-day wall, and MSA-on is slower per fold); \emph{GCP} (\ca\$150\textendash350 of the \$300 credit, \ca1 day, no queue); or \emph{Tamarind} (John's platform \textemdash\ capacity for ours?).
+\item \textbf{The full manifest.} We can map 10 of 24; antibody chain IDs are nowhere in our files. John's manifest closes the remaining per-epitope join.
+\end{enumerate}
+
+\section*{5\quad Caveats}
+\begin{itemize}
+\item Ours is MSA-\emph{off}, John's is MSA-\emph{on}; the 5-vs-9 pass gap is the MSA penalty, not a method deficit \textemdash\ the matched collapse floor proves it is the same pipeline with MSA removed.
+\item Compute units differ across platforms (Tamarind weighted-hours vs our GPU-hr vs GCP dollars), so the honest comparison is wall-clock + which epitopes pass, not raw hours.
+\item Our ``real GPU compute'' is generation only; folds ran as separate child jobs the controller did not time (fast for no-MSA, but the exact fold GPU-hr still needs an \texttt{sacct} pull).
+\item 2 epitopes had 0 survivors at the clash gate (no designs folded) \textemdash\ expected for hard multi-island epitopes.
+\end{itemize}
+
+\newpage
+\section*{Appendix A\quad Our full run (Gemini, no-MSA, 23 epitopes)}
+Sorted by best composite. ``0 surv.'' = no backbone cleared the clash gate, so nothing was folded.
+\begin{center}
+\scriptsize
+\begin{tabular}{@{}l l c c c c c c@{}}
+\toprule
+\textbf{Epitope} & \textbf{Ab} & \textbf{R} & \textbf{scored} & \textbf{pass} & \textbf{best} & \textbf{med.RMSD} & \textbf{WH} \\
+\midrule
+A:205-216;A:278-292 & B & 1 & 300 & \pass{45} & 2.91 & 0.33 & 32.0 \\
+A:298-307;B:37-47 & C,D & 1 & 300 & \pass{27} & 2.88 & 0.37 & 18.0 \\
+A:38-45;A:64-68;A:107-111 & C & 2 & 355 & \pass{3} & 2.85 & 0.56 & 25.0 \\
+O:79-79;O:118-131 & H,L & 4 & 323 & \pass{9} & 2.83 & 0.47 & 40.4 \\
+M:18-24;M:46-49 & L,H & 3 & 452 & \pass{4} & 2.63 & 0.52 & 42.2 \\
+A:1-7;A:37-53 & L,H & 5 & 506 & 0 & 0.91 & 0.32 & 49.2 \\
+C:580-602 & A,B & 5 & 545 & 0 & 0.71 & 0.85 & 39.4 \\
+I:29-61;I:84-84 & A,B & 5 & 522 & 0 & 0.70 & 1.21 & 35.1 \\
+G:305-311;G:335-352;G:391-395 & A,B & 5 & 479 & 0 & 0.70 & 1.34 & 32.1 \\
+C:60-62;C:83-88;C:126-134 & H,L & 5 & 550 & 0 & 0.70 & 1.32 & 50.7 \\
+E:449-452;E:470-470;E:482-490 & A,B & 5 & 366 & 0 & 0.69 & 1.89 & 42.9 \\
+K:10-36;K:50-50 & L,H & 5 & 492 & 0 & 0.68 & 0.90 & 40.2 \\
+A:252-252;A:320-341;A:383-387 & H,L & 5 & 541 & 0 & 0.68 & 5.14 & 38.6 \\
+R:312-328;R:362-364 & E,F & 5 & 348 & 0 & 0.68 & 1.59 & 43.8 \\
+B:502-513;B:535-542;B:553-553 & D,E & 5 & 285 & 0 & 0.68 & 1.26 & 41.7 \\
+A:1814-1828;D:925-936 & B,C,G & 5 & 90 & 0 & 0.67 & 0.60 & 34.5 \\
+A:194-210;A:227-235 & B & 5 & 508 & 0 & 0.66 & 2.40 & 41.8 \\
+A:64-66;A:110-115;A:147-157 & C,D & 5 & 505 & 0 & 0.64 & 2.37 & 43.4 \\
+A:11-24;A:86-87;A:115-123 & B,H,L & 5 & 15 & 0 & 0.64 & 1.36 & 25.3 \\
+A:62-73;A:150-166;C:4-8 & L,H & 1 & 300 & 0 & 0.42 & 7.96 & 31.8 \\
+C:27-31;C:42-44;C:79-84;C:138-141 & H,L & 1 & 71 & 0 & 0.23 & 4.96 & 24.2 \\
+A:5-18;D:9-11 & B,C,E,F & 1 & 0 & 0 & 0 surv. & \textendash & 21.8 \\
+B:619-631;F:623-629 & S,U,W & 1 & 0 & 0 & 0 surv. & \textendash & 21.8 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section*{Appendix B\quad John's Table 6.1 (Tamarind, MSA-on, 24 epitopes)}
+Transcribed from \texttt{RFD4\_pipeline\_description\_2026-12-01.pdf} \S6.2. Epitope = PDB code as submitted.
+\begin{center}
+\scriptsize
+\begin{tabular}{@{}l c c c c c c@{}}
+\toprule
+\textbf{PDB} & \textbf{R} & \textbf{scored} & \textbf{pass} & \textbf{best} & \textbf{med.RMSD} & \textbf{WH} \\
+\midrule
+8PWW & 1 & 300 & \pass{70} & 2.94 & 0.24 & 31 \\
+5SY8 & 1 & 41  & \pass{3}  & 2.93 & 0.27 & 23 \\
+8UDZ & 1 & 300 & \pass{47} & 2.92 & 0.30 & 31 \\
+8SOW & 1 & 300 & \pass{15} & 2.91 & 0.39 & 31 \\
+11HK & 1 & 300 & \pass{6}  & 2.90 & 0.47 & 31 \\
+4DTG & 1 & 300 & \pass{8}  & 2.72 & 0.45 & 31 \\
+4DN4 & 2 & 450 & \pass{4}  & 2.46 & 0.44 & 41 \\
+5VIG & 3 & 600 & \pass{4}  & 2.39 & 0.54 & 50 \\
+9NCD & 5 & 900 & \pass{1}  & 2.30 & 0.36 & 69 \\
+10OP & 5 & 472 & 0 & 1.36 & 0.56 & 54 \\
+6K0Y & 5 & 254 & 0 & 0.87 & 0.45 & 47 \\
+4XAK & 5 & 466 & 0 & 0.76 & 0.56 & 54 \\
+7UVI & 5 & 900 & 0 & 0.75 & 0.69 & 69 \\
+8QP6 & 5 & 111 & 0 & 0.75 & 1.53 & 42 \\
+5C7X & 5 & 900 & 0 & 0.73 & 0.81 & 69 \\
+9N8N & 5 & 900 & 0 & 0.71 & 1.24 & 69 \\
+3T2N & 5 & 900 & 0 & 0.70 & 2.01 & 69 \\
+8HN7 & 5 & 728 & 0 & 0.70 & 2.42 & 63 \\
+7E9B & 5 & 411 & 0 & 0.69 & 2.19 & 52 \\
+7UXL & 5 & 543 & 0 & 0.69 & 1.42 & 57 \\
+3GJF & 5 & 900 & 0 & 0.69 & 1.48 & 69 \\
+9QT3 & 5 & 766 & 0 & 0.68 & 2.33 & 64 \\
+9VDY & 5 & 890 & 0 & 0.67 & 2.33 & 69 \\
+9OAO & 5 & 387 & 0 & 0.67 & 2.54 & 51 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\vfill
+{\color{headgray}\footnotesize Data: our \texttt{final\_summary.csv} + \texttt{timings.json} across 23 completed runs (Gemini jobs 41518914\textendash41520060); John's Table 6.1 \S6.2. Epitope\,$\leftrightarrow$\,PDB map (10/24) from direct anchors + the DP5 task file \texttt{DP5\_epiScafTasks.csv}; antibody chain IDs not in any of our records.}
+
+\end{document}

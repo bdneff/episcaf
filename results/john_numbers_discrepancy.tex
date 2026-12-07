@@ -1,0 +1,114 @@
+\documentclass[11pt]{article}
+\usepackage[margin=0.85in]{geometry}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage[table]{xcolor}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{passgreen}{HTML}{1F7A3D}
+\definecolor{collapse}{HTML}{A8362C}
+\definecolor{headgray}{HTML}{555F6B}
+\definecolor{boxbg}{HTML}{FBF0EE}
+\definecolor{flagband}{HTML}{F7E4E1}
+\definecolor{ctxbg}{HTML}{EEF2F7}
+
+\newcommand{\ca}{\ensuremath{\sim}}
+\newcommand{\pass}[1]{\textcolor{passgreen}{\textbf{#1}}}
+\newcommand{\coll}[1]{\textcolor{collapse}{\textbf{#1}}}
+\setlist{nosep,leftmargin=1.4em}
+\renewcommand{\arraystretch}{1.15}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+
+\begin{document}
+
+\begin{center}
+{\LARGE\bfseries Two versions of John's Tamarind benchmark don't match}\\[3pt]
+{\large Same protocol, same platform, same MSA setting \textemdash\ two different reported result tables}\\[5pt]
+{\color{headgray}\small Found while checking the PDFs John shared, 2026-12-07 \textbullet\ decides which numbers our Gemini run should be compared against}
+\end{center}
+
+\begin{center}
+\fcolorbox{headgray}{ctxbg}{%
+\begin{minipage}{0.94\textwidth}
+\vspace{3pt}
+\textbf{What you are looking at.} The method is \textbf{EpiScaf}: scaffold an antibody epitope with RFD4 (RFdiffusion3) backbones refined by \emph{iterative partial diffusion}, then score each design with AlphaFold2 (a design ``passes'' at composite $\geq 1.8$). This document compares \textbf{two tables John has reported for the \emph{same} Tamarind benchmark} \textemdash\ both run on the Tamarind cloud \textbf{with MSA on}:
+\begin{itemize}
+\item \textbf{Table A} \textemdash\ from \texttt{RFD4\_pipeline\_description} (Dec 1), \S6.2; this is the copy in our repo. A short run, capped at \textbf{5 rounds}.
+\item \textbf{Table B} \textemdash\ from \texttt{epiScaf.pdf} (Nov 3); his main report. The full loop, \textbf{up to 100 rounds}.
+\end{itemize}
+\textbf{Column key:} \emph{best} = the single highest-scoring design's composite; \emph{pass} = how many designs scored at or above the 1.8 bar; \emph{R} = rounds the loop ran (it stops when a design passes or hits the round cap, so R sitting at the cap means the target never passed).
+
+\textbf{Neither column below is our Gemini run.} Our run (same EpiScaf protocol, on Gemini, \emph{without} MSA) is compared separately; the open question this resolves is \emph{which of John's two Tamarind tables that comparison should use as the baseline.}
+\vspace{3pt}
+\end{minipage}}
+\end{center}
+
+\section*{1\quad Side-by-side, ordered by Table B's composite}
+Bracketed Table-B values are reference targets (not run through the loop). ``R'' = rounds. Passes ($\geq 1.8$) in \textcolor{passgreen}{green}, sub-threshold in \textcolor{collapse}{red}; rows where the two tables reach a \emph{different pass/fail verdict} are shaded, with the specific difference in the last column.
+
+\begin{center}
+\small
+\begin{tabular}{@{}l c c c c c l@{}}
+\toprule
+\textbf{Target} & \multicolumn{3}{c}{\textbf{Table A \textbullet\ Tamarind, $\leq$5 rounds}} & \multicolumn{2}{c}{\textbf{Table B \textbullet\ Tamarind, $\leq$100}} & \textbf{What differs} \\
+(PDB) & best & pass & R & best & R & \\
+\midrule
+8PWW & \pass{2.94} & 70 & 1 & \pass{2.94} & ref & match \\
+11HK & \pass{2.90} & 6 & 1 & \pass{2.93} & 2 & match \\
+8UDZ & \pass{2.92} & 47 & 1 & \pass{2.92} & 1 & match \\
+9NCD & \pass{2.30} & 1 & 5 & \pass{2.91} & 6 & both pass; B scores higher \\
+8SOW & \pass{2.91} & 15 & 1 & \pass{2.89} & ref & match \\
+4DTG & \pass{2.72} & 8 & 1 & \pass{2.66} & 6 & match \\
+\rowcolor{flagband}
+6K0Y & \coll{0.87} & 0 & 5 & \pass{2.56} & 5 & passes only in B (2.56 vs 0.87) \textemdash\ both 5 rounds \\
+7KZB & \textendash & \textendash & \textendash & \pass{2.51} & ref & not present in Table A \\
+\rowcolor{flagband}
+7E9B & \coll{0.69} & 0 & 5 & \pass{2.50} & 13 & passes only in B \textemdash\ B ran 13 rounds \\
+4DN4 & \pass{2.46} & 4 & 2 & \pass{2.42} & 4 & match \\
+\rowcolor{flagband}
+3GJF & \coll{0.69} & 0 & 5 & \pass{2.23} & ref & passes only in B (reference target) \\
+\rowcolor{flagband}
+4XAK & \coll{0.76} & 0 & 5 & \pass{2.17} & 4 & passes only in B \textemdash\ only 4 rounds \\
+\rowcolor{flagband}
+9N8N & \coll{0.71} & 0 & 5 & \pass{2.09} & 7 & passes only in B \textemdash\ B ran 7 rounds \\
+5VIG & \pass{2.39} & 4 & 3 & \pass{1.92} & 3 & both pass; A scores higher \\
+\rowcolor{flagband}
+5SY8 & \pass{2.93} & 3 & 1 & \coll{1.74} & 70 & flipped: A solves in 1 round, B misses after 70 \\
+7UVI & \coll{0.75} & 0 & 5 & \coll{1.24} & 38 & both fail; B scores higher \\
+10OP & \coll{1.36} & 0 & 5 & \coll{1.23} & 100 & both fail \\
+5C7X & \coll{0.73} & 0 & 5 & \coll{0.88} & 62 & both fail \\
+9VDY & \coll{0.67} & 0 & 5 & \coll{0.84} & 54 & both fail \\
+7UXL & \coll{0.69} & 0 & 5 & \coll{0.76} & 100 & both fail \\
+3T2N & \coll{0.70} & 0 & 5 & \coll{0.71} & 58 & both fail \\
+9QT3 & \coll{0.68} & 0 & 5 & \coll{0.61} & 38 & both fail \\
+9OAO & \coll{0.67} & 0 & 5 & \coll{0.60} & 30 & both fail \\
+8HN7 & \coll{0.70} & 0 & 5 & \coll{0.43} & 5 & both fail \\
+8QP6 & \coll{0.75} & 0 & 5 & \coll{0.08} & 8 & both fail \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Passing targets.} Table A: \textbf{9} (8PWW, 11HK, 8UDZ, 9NCD, 8SOW, 4DTG, 4DN4, 5VIG, 5SY8). Table B: \textbf{10} through the loop (11HK, 8UDZ, 9NCD, 4DTG, 6K0Y, 7E9B, 4DN4, 4XAK, 9N8N, 5VIG) plus 4 bracketed reference passes (8PWW, 8SOW, 7KZB, 3GJF). The two sets overlap on 7 targets and reach opposite verdicts on 7.
+
+\section*{2\quad What the differences look like}
+The two tables \emph{match} on the easy wins (8PWW, 8UDZ, 8SOW, 11HK, 4DTG, 4DN4) and the clear failures (the bottom nine). They part ways in the middle, three ways:
+\begin{itemize}
+\item \textbf{Round budget explains some of it.} 7E9B (13 rounds) and 9N8N (7 rounds) pass in Table B only after more than 5 rounds \textemdash\ Table A's 5-round cap stops before reaching them, which is what A shows.
+\item \textbf{But not all of it.} 6K0Y (B passes in 5 rounds) and 4XAK (4 rounds) are within a 5-round budget, yet Table A scores them \ca0.8. EpiScaf notes the loop is stochastic (an earlier 4DN4 run hit 2.88 vs 2.42 in the report), so variance could account for these \textemdash\ or they are simply different runs.
+\item \textbf{5SY8 is flipped.} Table A solves it in \textbf{1 round} at 2.93; Table B spends \textbf{70 rounds} to reach only 1.74. Opposite outcomes for the same target are hard to explain by variance and point to the two tables being \emph{different runs} (or a transcription error when we built Table A).
+\end{itemize}
+The round-count column alone (A's max 5 vs B's up to 100) shows the two tables come from differently-configured runs; the 5SY8 flip makes that near-certain.
+
+\section*{3\quad Why it matters + questions for John}
+Our Gemini (no-MSA) run was scored against \textbf{Table A}. If Table B is the real benchmark, that comparison used the wrong baseline \emph{and} our run's 5-round cap is far short of John's 100. So:
+\begin{enumerate}
+\item \textbf{Which table is the benchmark of record} \textemdash\ Table B (EpiScaf report, Nov-3, 100-round loop), or Table A (Dec-1 \S6.2)? Are they two different runs, and does one supersede the other?
+\item \textbf{Round budget.} Table B ran up to 100 rounds; our Gemini run (and Table A) capped at 5. For a like-for-like re-run we should match his budget \textemdash\ confirm the intended \texttt{max\_rounds} (and \texttt{af2\_budget} / \texttt{max\_backbones}).
+\end{enumerate}
+
+\vspace{4pt}
+{\color{headgray}\footnotesize Table A: \texttt{results/john\_table\_6\_1.csv} (from \texttt{RFD4\_pipeline\_description} Dec-1, \S6.2). Table B: \texttt{epiScaf.pdf} Table 1 (p.8), ``data as of 3 November 2026''. Both are John's runs on the Tamarind cloud with MSA on. Pass bar = composite $\geq 1.8$.}
+
+\end{document}
