@@ -71,3 +71,7 @@ LOCAL_METRICS = {
 ABDB_CLEANED_PDB_DIR = Path(
     "/tgen_labs/altin/alphafold3/workspace/episcaf-experiments/data/abdb/complex_pdbfiles/cleaned"
 )
+
+# DP5 Round-1 RFD4 backbone generation + clash-prefilter workspace on Gemini (MSA-free stage;
+# dual-saves native RFD4 CIFs and tamarind.R Appendix-A files per content-keyed task).
+DP5_RFD4_DIR = WORKSPACE / "dp5_rfd4"
