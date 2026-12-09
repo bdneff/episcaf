@@ -46,39 +46,57 @@ The whole thing rests on getting the per-residue energy right (including solvent
 **validated against experimental ΔΔG before it drives any design**. That validation is the
 current v3 work (D2).
 
-## Current state (2026-12-08)
-- **Web platform & RFD4 benchmark (active, branch `rfd4-engine`):** the Cloud Run + Gemini
-  design service (`episcaf_service/`, source of truth `docs/PLATFORM.md`) is live with
-  `growPatch` lone-antigen epitope enumeration, `AOMclash` accessibility scoring, and the
-  Phase A+B split SLURM controller (`docs/RFD4_CONTROLLER_REDESIGN.md`: CPU controller +
-  `gpu:1` RFD3 generation + `gpu:1` batched ColabFold/AF2 array).
-  - **24-epitope MSA ablation:** we ran John Altin's RFD4 benchmark on Gemini without MSA
-    (`<=5` rounds, 23 targets run / 21 scored, 7,853 designs) against his rounds-matched
-    Tamarind MSA-on Table A (`results/rfd4_gemini_vs_tamarind.tex`,
-    `results/john_table_6_1.csv`). Gemini passes **5 / 23** epitopes (88 designs) versus
-    Tamarind's **9 / 24** (158 designs): MSA-robust targets (`8PWW`, `8UDZ`, `5SY8`) reproduce,
-    while MSA-dependent targets (`11HK`, `5VIG`, `9NCD`) collapse to composite `~0.7`. Two
-    reported Tamarind tables from John (`<=5` vs `<=100` rounds) disagree on 7 targets and
-    await clarification (`results/john_numbers_discrepancy.tex`), along with his per-design
-    `final_results.csv` and full 24-epitope PDB manifest.
-  - **Open loop right now:** re-running the benchmark **MSA-on** against a local UniRef30
-    MMseqs2 database (`episcaf_service/gcloud/uniref30_*.sh`) and evaluating dedicated GCP
-    GPU execution (`EPISCAF_EXECUTION=inprocess`) to avoid Gemini GPU queue contention while
-    GCP L4 quota is pending. Wiring local `.a3m` / `colabfold_search` input into
-    `episcaf_service/rfd4/fold.py` is the immediate engineering prerequisite.
-- **v2 / DP4 (assay complete, ML analysis written up):** the 10,000-oligo DP4 PepSeq readout
-  (IM0276) returned 475 binding hits overall and 217 / 2,720 (8.0%) hits in known-antibody
-  categories C1+C2 (`C1` 15.3% vs `C5` 6.2%). Grouped-CV additive modeling shows that
-  native-antigen context and secondary structure lift held-out epitope ROC-AUC from 0.733
-  (pipeline geometry alone) to ~0.81–0.85, and that holo complex rigidity predicts scaffold
-  binding whereas static apo GNM rigidity does not (`p = 0.76`); full write-up in
-  `results/dp4_ml/dp4_ml_findings.tex` and `results/feature_model/FEATURE_CATALOG.md`.
-- **v3 / D2 (paused while RFD4 benchmark runs):** per-residue energetic validation on the
-  3HFM pilot against SKEMPI alanine-scan ΔΔG (`episcaf_v3/docs/DECISIONS.md` D2; criterion is
-  precision, not recall) has benchmarked bare IE, LJ-only, 20-frame MM-GBSA, and Tamarind
-  StaB-ddG across all 13 measured mutants (`rho = 0.746`, `MAE = 1.174 kcal/mol` in
-  `episcaf_v3/energetics/tamarind/3hfm_all13/`). No estimator or threshold is adopted yet;
-  the denser 100-frame MM-GBSA resample and D4–D7 remain open.
+## Current state (2026-12-09)
+- **Web platform, RFD4 benchmark, and DP5 planning (active, branch `rfd4-engine`):** the Cloud Run
+  + Gemini design service (`episcaf_service/`, source of truth `docs/PLATFORM.md`) is live with
+  `growPatch` lone-antigen epitope enumeration, `AOMclash` accessibility scoring, and the Phase A+B
+  split SLURM controller (`docs/RFD4_CONTROLLER_REDESIGN.md`: CPU controller + `gpu:1` RFD4
+  generation + `gpu:1` batched ColabFold/AF2 array).
+  - **24-epitope MSA ablation & Lean baseline:** we ran John Altin's RFD4 benchmark on Gemini
+    without MSA (`<=5` rounds, 23 targets run / 21 scored, 7,853 designs) against his
+    rounds-matched Tamarind MSA-on Table A (`results/rfd4_gemini_vs_tamarind.tex`,
+    `results/john_table_6_1.csv`; John's `lean_panel.pdf` confirms Table A `<=5` rounds, `9 / 24`
+    pass, `1,237 WH` is the official baseline). Gemini passes **5 / 23** epitopes (88 designs)
+    versus Tamarind's **9 / 24** (158 designs): MSA-robust targets (`8PWW`, `8UDZ`, `5SY8`)
+    reproduce, while MSA-dependent targets (`11HK`, `5VIG`, `9NCD`) collapse to composite `~0.7`.
+  - **DP5 scope & John's Lean RFD4 preset:** DP5 targets three use-cases (known-Ab epitope
+    scaffolding, blind mAb epitope mapping, and polyclonal serum profiling) across **1,021 RFD4
+    campaigns** (`102` SAbDab mAbs + `129` `dropIslands` + `510` mAb-mapping `growPatch` patches +
+    `280` polyclonal `growPatch` patches on `1D2K`/`4WAT`/`6M0J`) plus **~9,550 zero-scaffolding
+    derived/control constructs** (`titration`, `mutated` island-to-Ala + 6mer scaffold mutants, and
+    30mer/103mer linear + polyclonal controls). In the DP5 task manifest (`DP5_epiScafTasks.csv`),
+    both `aCfi` (antibody-complex crystal) and `aLfi` (unbound/apo antigen crystal, used for 91/102
+    mAb-mapping targets so holo induced fit is not leaked) name standard 4-letter public RCSB PDB
+    IDs in their own residue numbering. John's **Lean** preset cuts per-epitope cost from `51.6` to
+    `23.9 WH` while preserving `9 / 24` passes (`~24,400 WH` for 1,021 campaigns) via four rules:
+    (1) 100 designs/job in Round 1 (10 jobs of 100), (2) pre-AF2 backbone clash gate tightened from
+    `<=3` to `<=1` clashing residue (`<=7` for `AOMclash`), (3) halved AF2 caps (~150 in Round 1,
+    ~50 in seeded rounds), and (4) early stop after Round 2 if best composite at a `1.0 Å` target is
+    `< 1.0`.
+  - **Open loop right now:** we will **not** store a 1 TB UniRef30 database on Gemini. Instead:
+    (1) a Compute Engine GPU quota request (`NVIDIA L4` + `A100` in `us-central1`) and account-team
+    call request are submitted with Google Cloud Sales on project `episcaf` (`375495870817`); and
+    (2) because Round-1 `rfd4-generate` + CPU clash pre-filtering needs zero MSA and accounts for
+    ~70% of Round-1 Lean compute (`12.6` of `18 WH`), the next build task is staging a wave-capped
+    Gemini SLURM array for Round-1 RFD4 generation + clash filtering (`<=1` Ab / `<=7` AOM, stopping
+    once 150-300 clash-free survivors are banked, max 1,000) that dual-saves native `*_generated.cif`
+    files (for GCP/Python) and `tamarind.R` Appendix-A bundles (`config_epitope_scaffold_0_model_<k>.pdb`,
+    `rfd4_designs.csv`, `backbone_clash_filter.csv`) once John shares the trimmed 102-mAb
+    `DP5_epiScafTasks.csv`.
+- **v2 / DP4 (assay complete, ML analysis written up):** the 36,000-oligo DP4 PepSeq order
+  (14,241 EpiScaf constructs + 21,759 PfEMP1 minibinders; readout IM0276) returned 475 EpiScaf
+  binding hits overall and 217 / 2,720 (8.0%) hits in known-antibody categories C1+C2 (`C1` 15.3%
+  vs `C5` 6.2%, `C2` 2.9%). Grouped-CV additive modeling shows that native-antigen context and
+  secondary structure lift held-out epitope ROC-AUC from 0.733 (pipeline geometry alone) to
+  ~0.81-0.85, and that holo complex rigidity predicts scaffold binding whereas static apo GNM
+  rigidity does not (`p = 0.76`); full write-up in `results/dp4_ml/dp4_ml_findings.tex` and
+  `results/feature_model/FEATURE_CATALOG.md`.
+- **v3 / D2 (paused while RFD4/DP5 runs):** per-residue energetic validation on the 3HFM pilot
+  against SKEMPI alanine-scan ΔΔG (`episcaf_v3/docs/DECISIONS.md` D2; criterion is precision, not
+  recall) has benchmarked bare IE, LJ-only, 20-frame MM-GBSA, and Tamarind StaB-ddG across all 13
+  measured mutants (`rho = 0.746`, `MAE = 1.174 kcal/mol` in
+  `episcaf_v3/energetics/tamarind/3hfm_all13/`). No estimator or threshold is adopted yet; the
+  denser 100-frame MM-GBSA resample and D4-D7 remain open.
 
 ## How to work here (the three hard rules; full contract in CLAUDE.md)
 - **One step at a time, logged.** In v3 especially: nothing is a "standard" until it's a dated
