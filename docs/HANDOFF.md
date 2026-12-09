@@ -22,6 +22,8 @@ this file defers to them wherever they disagree.
 6. **`episcaf_v3/manuscript/main.pdf`** (source in `manuscript/sections/*.tex`): v3's living
    manuscript. Read top to bottom to get up to speed on the science.
 7. **`docs/WORKFLOW.md`**: the two-machine git/compute loop (below).
+8. **`docs/PLATFORM.md`**: the Cloud Run + Gemini web platform and RFD4 engine (its own source
+   of truth).
 
 Deeper background notes (read-only, optional; written by the prior Claude sessions) live at
 `~/.claude/projects/-Users-bneff-Desktop-projects-episcaf-episcaf-v2/memory/`. Start at
@@ -44,37 +46,39 @@ The whole thing rests on getting the per-residue energy right (including solvent
 **validated against experimental ΔΔG before it drives any design**. That validation is the
 current v3 work (D2).
 
-## Current state (2026-09-08)
-- **v2 / DP4:** library is ordered; waiting ~4 weeks (from mid-Aug order) on the assay binding
-  data, expected roughly late Sept / early Oct 2026. The turnkey analysis harness is staged and
-  self-checked (`docs/DP4_RESULTS_ANALYSIS.md`, `scripts/build_dp4_binding_join.py`,
-  `scripts/analyze_dp4_binding.py`). Nothing to do until the data lands.
-- **v3 / D2 (active):** validating the per-residue energy on the 3HFM pilot (HyHEL-10 Fab /
-  hen egg lysozyme) against SKEMPI alanine-scan ΔΔG. Criterion is **precision, not recall**
-  (Jacob's): no residue the method flags as high-energy may have a low measured ΔΔG; false
-  negatives are fine (they're Category-2 structural residues). Three methods tried so far: bare
-  interaction energy (over-calls charged residues, e.g. Arg73), LJ-only (best rank correlation
-  but most false positives), and per-residue MM-GBSA (desolvation demotes Arg73 correctly, so
-  the mechanism is confirmed, but 20-frame single-replica GB is too noisy: it over-desolvates
-  the biggest hot spot Lys96 and ρ collapses to 0.05). Full write-up in
-  `episcaf_v3/manuscript/sections/energetic_validation.tex` and `DECISIONS.md` D2.
-  - **Open loop right now:** a **denser MM-GBSA resample** (interval 100→20, i.e. 20→100 frames
-    of the same trajectory) is staged and being submitted on Gemini by Brandon. When it
-    finishes he brings back `complex_tdc.txt` and `ligand_tdc.txt`; the next steps are then
-    `energetics/mmgbsa_decomp_to_csv.py` → `energetics/plot_ie_vs_ddg.py --channel mmgbsa_dg`
-    → update the manuscript table/figure and `DECISIONS.md` D2 → commit. The exact recipe is in
-    `episcaf_v3/energetics/mmgbsa/README.md` §4 and `manuscript/figures/FIGURES.md`.
-- **v3 / Tamarind pilot (2026-09-08):** completed StaB-ddG on separate K96A and R73A
-  mutations: +1.763 and +0.481 kcal/mol versus experimental +6.49 and -0.33. Frozen
-  requests/results and reproducible comparison are in `episcaf_v3/energetics/tamarind/`.
-  Followed by all 13 measured antigen mutants in `3hfm_all13/`: StaB-ddG rho=0.746,
-  MAE=1.174 kcal/mol; execution 44 s, 0.01 weighted hours. The updated four-panel figure
-  uses all 13 residues for each method. See its README and manuscript learned-ddG
-  subsection. Checkpoint hash and training overlap unresolved; no estimator or threshold adopted.
-- **v3 still to build:** D4 (Cat 1/2/3 classification thresholds), D5 (the three-tier contig
-  strategy, decided fresh for v3, *not* inherited), D6/D7 (RFD3 backbone pre-filter +
-  escalating-scale generation; have empirical backing from John's throughput pilots). See the
-  decision spine in `DECISIONS.md`.
+## Current state (2026-12-08)
+- **Web platform & RFD4 benchmark (active, branch `rfd4-engine`):** the Cloud Run + Gemini
+  design service (`episcaf_service/`, source of truth `docs/PLATFORM.md`) is live with
+  `growPatch` lone-antigen epitope enumeration, `AOMclash` accessibility scoring, and the
+  Phase A+B split SLURM controller (`docs/RFD4_CONTROLLER_REDESIGN.md`: CPU controller +
+  `gpu:1` RFD3 generation + `gpu:1` batched ColabFold/AF2 array).
+  - **24-epitope MSA ablation:** we ran John Altin's RFD4 benchmark on Gemini without MSA
+    (`<=5` rounds, 23 targets run / 21 scored, 7,853 designs) against his rounds-matched
+    Tamarind MSA-on Table A (`results/rfd4_gemini_vs_tamarind.tex`,
+    `results/john_table_6_1.csv`). Gemini passes **5 / 23** epitopes (88 designs) versus
+    Tamarind's **9 / 24** (158 designs): MSA-robust targets (`8PWW`, `8UDZ`, `5SY8`) reproduce,
+    while MSA-dependent targets (`11HK`, `5VIG`, `9NCD`) collapse to composite `~0.7`. Two
+    reported Tamarind tables from John (`<=5` vs `<=100` rounds) disagree on 7 targets and
+    await clarification (`results/john_numbers_discrepancy.tex`), along with his per-design
+    `final_results.csv` and full 24-epitope PDB manifest.
+  - **Open loop right now:** re-running the benchmark **MSA-on** against a local UniRef30
+    MMseqs2 database (`episcaf_service/gcloud/uniref30_*.sh`) and evaluating dedicated GCP
+    GPU execution (`EPISCAF_EXECUTION=inprocess`) to avoid Gemini GPU queue contention while
+    GCP L4 quota is pending. Wiring local `.a3m` / `colabfold_search` input into
+    `episcaf_service/rfd4/fold.py` is the immediate engineering prerequisite.
+- **v2 / DP4 (assay complete, ML analysis written up):** the 10,000-oligo DP4 PepSeq readout
+  (IM0276) returned 475 binding hits overall and 217 / 2,720 (8.0%) hits in known-antibody
+  categories C1+C2 (`C1` 15.3% vs `C5` 6.2%). Grouped-CV additive modeling shows that
+  native-antigen context and secondary structure lift held-out epitope ROC-AUC from 0.733
+  (pipeline geometry alone) to ~0.81–0.85, and that holo complex rigidity predicts scaffold
+  binding whereas static apo GNM rigidity does not (`p = 0.76`); full write-up in
+  `results/dp4_ml/dp4_ml_findings.tex` and `results/feature_model/FEATURE_CATALOG.md`.
+- **v3 / D2 (paused while RFD4 benchmark runs):** per-residue energetic validation on the
+  3HFM pilot against SKEMPI alanine-scan ΔΔG (`episcaf_v3/docs/DECISIONS.md` D2; criterion is
+  precision, not recall) has benchmarked bare IE, LJ-only, 20-frame MM-GBSA, and Tamarind
+  StaB-ddG across all 13 measured mutants (`rho = 0.746`, `MAE = 1.174 kcal/mol` in
+  `episcaf_v3/energetics/tamarind/3hfm_all13/`). No estimator or threshold is adopted yet;
+  the denser 100-frame MM-GBSA resample and D4–D7 remain open.
 
 ## How to work here (the three hard rules; full contract in CLAUDE.md)
 - **One step at a time, logged.** In v3 especially: nothing is a "standard" until it's a dated

@@ -1,7 +1,9 @@
 # CLAUDE.md — episcaf operating contract
 
 Loaded at the start of every Claude Code session. This defines *how* to work in this
-repo. For *what* the project is, see `README.md` and `docs/`.
+repo. For *what* the project is, see `README.md` and `docs/`. For Brandon's prose voice
+and reasoning style when drafting docs, notes, or manuscript text, read `VOICE.md` (if
+present locally; gitignored).
 
 ## The project, in one paragraph
 Epitope scaffolding: design protein scaffolds that present a target epitope the way it

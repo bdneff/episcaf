@@ -91,13 +91,14 @@ tmp/
 !data/**/*.fasta
 !data/**/*.pdb
 
-# ---- secrets: the GitHub repo is PUBLIC — never commit keys / tokens / env ----
+# ---- secrets / local-only: the GitHub repo is PUBLIC — never commit keys / tokens / env / personal steering ----
 sa-key.json
 *sa-key*.json
 *service-account*.json
 *.pem
 worker.env
 .episcaf-pilot/
+/VOICE.md
 
 # macOS
 .DS_Store
