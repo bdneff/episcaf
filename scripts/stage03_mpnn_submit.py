@@ -78,8 +78,7 @@ def main():
     all_pdbs = sorted(fixed_pdb_dir.glob("*_fixed.pdb"))
     print(f"Found {len(all_pdbs)} fixed PDBs")
     if len(all_pdbs) == 0:
-        print("ERROR: no fixed PDBs found — has stage03_mpnn_fixed_pdbs.py finished?")
-        return
+        raise SystemExit("No fixed PDBs found. Check that backbone preparation finished.")
 
     if args.skip_done:
         done = completed_stems(outdir)
@@ -129,11 +128,18 @@ def main():
             print(f"[dry_run] Would submit: {script_path}")
         else:
             result = subprocess.run(
-                ["sbatch", str(script_path)],
+                ["sbatch", "--parsable", str(script_path)],
                 capture_output=True, text=True
             )
-            job_id = result.stdout.strip()
-            print(f"Submitted batch {batch_id:04d}: {job_id}")
+            if result.returncode:
+                previous = ", ".join(submitted) or "none"
+                raise SystemExit(f"Slurm rejected batch {batch_id:04d}: {result.stderr.strip()}. "
+                                 f"Previously accepted job IDs: {previous}.")
+            job_id = result.stdout.strip().partition(";")[0]
+            if not job_id.isdecimal():
+                raise SystemExit(f"Unrecognized Slurm receipt for batch {batch_id:04d}. "
+                                 "Check accounting before retrying.")
+            print(f"Submitted batch {batch_id:04d}: {job_id}", flush=True)
             submitted.append(job_id)
 
     if not args.dry_run:

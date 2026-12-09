@@ -10,6 +10,7 @@ Cluster-side (AF3 designs live on $WS); build/test local, run there.
 
 Inputs:
   --designs DIR   AF3 (or MPNN) design structures, named <design_id>*.{cif,pdb}
+                  or the AF3 output tree <lowercase design ID>/<name>_model.cif
                   (design_id = <id>__contig<c>__seed<s>__rep<r>...)
   --contigs CSV   the designs table (build_growpatch_designs / stage01): id, contig_id,
                   contig_string, and the epitope column (growpatch_epitope or epitope)
@@ -24,11 +25,11 @@ from __future__ import annotations
 
 import argparse
 import csv
-import glob
 import os
 import re
 import sys
 import warnings
+from pathlib import Path
 
 warnings.simplefilter("ignore")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -42,32 +43,41 @@ _DESIGN_ID = re.compile(r"^(?P<id>.+?)__contig(?P<cid>\d+)__seed(?P<seed>\d+)__r
 def score_designs(designs_dir, contigs_csv, antigen, map_path, epitope_col="",
                   resid_offset=1, exclude_pdb=None):
     """-> {design_id: aomclash_pred} plus a list of per-design rows (design_id,id,epitope,aomclash_pred)."""
-    contigs = list(csv.DictReader(open(contigs_csv)))
+    with open(contigs_csv, newline="") as fh:
+        contigs = list(csv.DictReader(fh))
+    if not contigs:
+        raise ValueError("The contig table is empty.")
     epi_col = epitope_col or ("growpatch_epitope" if "growpatch_epitope" in contigs[0]
                               else ("epitope" if "epitope" in contigs[0] else None))
     if not epi_col:
         raise SystemExit("no epitope column in --contigs (expected growpatch_epitope or epitope)")
-    by_id_cid = {(r["id"], str(r["contig_id"])): r for r in contigs}
+    by_id_cid = {(r["id"].casefold(), str(r["contig_id"])): r for r in contigs}
+    if len(by_id_cid) != len(contigs):
+        raise ValueError("The contig table has ambiguous design IDs.")
 
     targets, rows, scores = {}, [], {}
-    files = sorted(glob.glob(os.path.join(designs_dir, "*.cif"))
-                   + glob.glob(os.path.join(designs_dir, "*.pdb")))
-    for path in files:
-        m = _DESIGN_ID.match(os.path.basename(path))
+    root = Path(designs_dir)
+    files = [(p.stem, p) for p in sorted(root.iterdir()) if p.suffix in {".cif", ".pdb"} and p.is_file()]
+    files.extend((p.parent.name, p) for p in sorted(root.glob("*/*_model.cif")))
+    seen = set()
+    for did, path in files:
+        m = _DESIGN_ID.match(did)
         if not m:
             continue
-        row = by_id_cid.get((m.group("id"), m.group("cid")))
+        row = by_id_cid.get((m.group("id").casefold(), m.group("cid")))
         if row is None:
             continue
+        if did.casefold() in seen:
+            raise ValueError(f"Multiple model files match {did!r}.")
+        seen.add(did.casefold())
         epitope = row[epi_col]
         if epitope not in targets:
             targets[epitope] = S.build_target(antigen, epitope, map_path, exclude_pdb=exclude_pdb)
         tgt = targets[epitope]
         epi_pos = S.design_epi_positions(row["contig_string"], resid_offset)
-        val = S.aomclash_score(tgt, path, epi_pos) if tgt is not None else None
-        did = re.sub(r"\.(cif|pdb)$", "", os.path.basename(path))
+        val = S.aomclash_score(tgt, str(path), epi_pos) if tgt is not None else None
         scores[did] = round(val, 3) if val is not None else ""
-        rows.append(dict(design_id=did, id=m.group("id"), epitope=epitope,
+        rows.append(dict(design_id=did, id=row["id"], epitope=epitope,
                          aomclash_pred=scores[did]))
     return scores, rows
 
@@ -90,15 +100,19 @@ def main(argv=None):
     n_ok = sum(r["aomclash_pred"] != "" for r in rows)
 
     if a.merge:
-        src = list(csv.DictReader(open(a.merge)))
+        with open(a.merge, newline="") as fh:
+            src = list(csv.DictReader(fh))
         if not src:
             raise SystemExit(f"--merge {a.merge} is empty")
-        idcol = "design_id" if "design_id" in src[0] else ("id" if "id" in src[0] else None)
+        idcol = next((c for c in ("design_id", "predID", "id") if c in src[0]), None)
         if not idcol:
-            raise SystemExit("--merge CSV has no design_id/id column to join on")
+            raise SystemExit("--merge CSV has no design_id/predID/id column to join on")
         cols = list(src[0].keys()) + (["aomclash_pred"] if "aomclash_pred" not in src[0] else [])
+        by_design = {key.casefold(): value for key, value in scores.items()}
+        if not any(r[idcol].casefold() in by_design for r in src):
+            raise SystemExit("No model IDs matched the metrics table. Check the AF3 output directory.")
         for r in src:
-            r["aomclash_pred"] = scores.get(r[idcol], r.get("aomclash_pred", ""))
+            r["aomclash_pred"] = by_design.get(r[idcol].casefold(), r.get("aomclash_pred", ""))
         with open(a.out, "w", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=cols)
             w.writeheader()

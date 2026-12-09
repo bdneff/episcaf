@@ -21,6 +21,9 @@ command so anyone (or Claude Code) can reproduce it.
 | `island_split_metrics.png` | `episcaf_analysis/viz/plot_island_split.py` | `python episcaf_analysis/viz/plot_island_split.py` |
 | `dp3_binding_scatter.png` (`fig:dp3binding`, §`sec:experimental`) | `scripts/analyze_dp3_binding.py` | `python scripts/build_dp3_binding_join.py && python scripts/analyze_dp3_binding.py` |
 | `dp3_metric_binding.png` (`fig:metricbinding`, §`sec:whatpredicts`) | `scripts/plot_dp3_metric_binding.py` | `python scripts/plot_dp3_metric_binding.py` |
+| `results/composite_sigmoids.png` (scorer explainer, document layout) | `scripts/fig_composite_sigmoids.py` | `/usr/bin/python3 scripts/fig_composite_sigmoids.py --layout rows` |
+| `results/composite_sigmoids_slide.png` (scorer explainer, 16:9 slide) | `scripts/fig_composite_sigmoids.py` | `/usr/bin/python3 scripts/fig_composite_sigmoids.py --layout slide` |
+| `results/metric_table_slide.png` (DP4 15-feature metric table, 16:9 slide) | `scripts/fig_metric_table.py` | `/usr/bin/python3 scripts/fig_metric_table.py` |
 
 **`fp_reduction` inputs:** DP3 table `metrics_native_cyl.csv` (cols `af3_n_clash_res`, `cylinder_ca_clashes`, `cylinder_native_aware`), produced on Gemini by `scripts/add_native_cylinder.py --exclude_dist 1.0`. Verified result: among 3,186 clash-free designs, heavily-penalized (cylinder ≥ 10) dropped 1,112 → 384 (728 false positives removed). NB: all cylinder figures (`fp_reduction`, `fp_selectivity`, `passes_overlay`, and the cylinder columns of `dp3_metric_binding`) depend on the cylinder geometry (offset/R/H/carve), which is being validated by a ground-truth sweep — see `docs/CYLINDER_PARAMS.md`; if the geometry changes, these regenerate.
 
