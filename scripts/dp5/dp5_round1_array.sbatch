@@ -2,15 +2,15 @@
 # Per-epitope GPU array worker for DP5 Round-1 RFD4 backbone generation + CPU clash filtering.
 # Submitted automatically by scripts/dp5/launch_dp5_round1.sbatch.
 #
-# Requests 1 A100 for 3.5h (<24h -> auto-routes to uncapped `ashort` backfill QOS on Gemini, giving
-# >2x walltime margin over a worst-case 1,000-design crowded target at ~4.8 s/design = ~80 min).
+# Requests 1 A100 for 2h (<=2h -> auto-routes to uncapped `axshort` backfill QOS on Gemini, giving
+# ~2x walltime margin over the ~63 min worst-case observed on 1,000-design targets in job 41637896).
 #
 #SBATCH --job-name=dp5-rfd4-r1
 #SBATCH --partition=gpu-a100
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=24G
-#SBATCH --time=03:30:00
+#SBATCH --time=02:00:00
 #SBATCH --no-requeue
 set -euo pipefail
 umask 027
@@ -32,7 +32,7 @@ if [ -f "$TGEN/weights/rfd4_compile_cache.blob" ] && [ ! -f "$LOCAL_COMPILE_BLOB
 fi
 export TORCH_COMPILE_CACHE_BLOB="$LOCAL_COMPILE_BLOB"
 export PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}"
-export DP5_WALLTIME_SECONDS="${DP5_WALLTIME_SECONDS:-12600}"
+export DP5_WALLTIME_SECONDS="${DP5_WALLTIME_SECONDS:-7200}"
 
 cd "$REPO_ROOT"
 exec python "$REPO_ROOT/scripts/dp5/dp5_round1_task.py" \
