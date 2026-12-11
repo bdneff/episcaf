@@ -7,6 +7,7 @@ import gzip
 import os
 import shutil
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -19,6 +20,7 @@ if str(REPO_ROOT) not in sys.path:
 from episcaf_service.rfd4 import read as rfd4_read  # noqa: E402
 from episcaf_service.rfd4 import topology  # noqa: E402
 from scripts.dp5.dp5_round1_task import run_one_task  # noqa: E402
+from scripts.dp5.export_round1 import export_round1  # noqa: E402
 from scripts.dp5.manifest import (  # noqa: E402
     build_manifests,
     load_and_deduplicate_csv,
@@ -66,8 +68,8 @@ def test_full_dp5_csv_manifest_dedup_and_priority():
         print("  skip: data/dp5/DP5_epiScafTasks.csv not staged")
         return
     tasks = load_and_deduplicate_csv(DP5_CSV)
-    # 1,633 input rows deduplicate to 1,612 unique (PDB, epitope, clashFilter) targets
-    assert len(tasks) == 1612, len(tasks)
+    # 1,021 trimmed input rows deduplicate to 1,014 unique (PDB, epitope, clashFilter) targets
+    assert len(tasks) == 1014, len(tasks)
     # First 280 tasks must all be polyclonal_responses (priority 0)
     assert all(t.primary_category == "polyclonal_responses" for t in tasks[:280])
     assert tasks[280].primary_category == "mAb_scaffolding"
@@ -343,6 +345,47 @@ def test_end_to_end_af_and_aom_waves_resume_and_dual_outputs():
         rep = summarize_ws(ws)
         assert rep["n_tasks_total"] == 2
         assert make_task_key("8PWW", epitope, "af") == af_task.task_key
+
+        # Export polyclonal_responses only (should include AOM task, exclude AF task, and bundle ONLY selected PDBs)
+        aom_task = batch_tasks[0]
+        exp_poly = export_round1(
+            ws,
+            categories={"polyclonal_responses"},
+            bundle_selected_pdbs=True,
+        )
+        assert exp_poly["tasks_exported"] == 1
+        assert exp_poly["skipped_incomplete"] == 0
+        assert exp_poly["selected_rows"] == 3
+        assert exp_poly["all_design_rows"] == 6
+
+        with open(exp_poly["summary_csv"], "r", encoding="utf-8", newline="") as fh:
+            sum_rows = list(csv.DictReader(fh))
+        assert len(sum_rows) == 1
+        assert sum_rows[0]["task_key"] == aom_task.task_key
+
+        with gzip.open(exp_poly["selected_csv_gz"], "rt", encoding="utf-8", newline="") as fh:
+            sel_rows = list(csv.DictReader(fh))
+        assert len(sel_rows) == 3
+        expected_pdb_arcs = {
+            f"{aom_task.task_key}/{r['run_pdb_relpath'].split('/', 2)[2]}" for r in sel_rows
+        }
+
+        with gzip.open(exp_poly["all_designs_csv_gz"], "rt", encoding="utf-8", newline="") as fh:
+            all_rows = list(csv.DictReader(fh))
+        assert len(all_rows) == 6
+
+        with tarfile.open(exp_poly["selected_pdbs_tar_gz"], "r:gz") as tf:
+            names = set(tf.getnames())
+        archived_pdbs = {n for n in names if n.endswith(".pdb")}
+        assert archived_pdbs == expected_pdb_arcs
+        assert f"{aom_task.task_key}/tamarind_round1/backbone_clash_filter.csv" in names
+        assert not any(n.startswith(af_task.task_key) for n in names)
+
+        # Exporting all categories exports both tasks cleanly
+        exp_all = export_round1(ws, categories=None, include_all_designs=False, bundle_selected_pdbs=False)
+        assert exp_all["tasks_exported"] == 2
+        assert exp_all["all_designs_csv_gz"] is None
+        assert exp_all["selected_pdbs_tar_gz"] is None
 
 
 if __name__ == "__main__":
