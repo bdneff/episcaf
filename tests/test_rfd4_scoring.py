@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Scoring + clash math for the RFD4 engine.
 
-PARITY GATE: the composite is checked against the five worked examples in
-RFD4_pipeline_description.pdf section 4.2 (target 0.5 A) — our numbers must equal John's to the
-doc's rounding. The clash tests use synthetic geometry to exercise the strict count and the §3.3
-shadow rule. (Full clash parity vs John's R still wants a fixture of real designs from him.)
+PARITY GATE: the composite is checked against the six worked examples in
+RFD4_pipeline_description (1).pdf section 4.2 (v7 target 0.6 A) -- our numbers must equal John's to
+the doc's rounding. The clash tests exercise the strict count, the §3.3 shadow rule, and the §3.5
+AOM rank-pool & soft clash gate.
 
 Run:  /Users/bneff/micromamba/envs/bcell-repair/bin/python tests/test_rfd4_scoring.py
 """
@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from episcaf_service.rfd4 import clash as C  # noqa: E402
+from episcaf_service.rfd4 import config as CFG  # noqa: E402
 from episcaf_service.rfd4 import geom as G  # noqa: E402
 from episcaf_service.rfd4 import score as S  # noqa: E402
 
@@ -28,22 +29,49 @@ def test_sigmoid():
 
 
 def test_composite_worked_examples():
-    # section 4.2 table: (AFclashes, epitopeRMSD, overallRMSD, meanPAE) -> (base, gate, composite)
+    # v7 section 4.2 table (target 0.6 A): (AFclashes, epitopeRMSD, overallRMSD, meanPAE) -> (base, gate, composite)
     cases = [
-        ((0, 0.3, 0.8, 3.0), (0.918, 0.989, 2.897)),
-        ((0, 0.45, 1.5, 4.0), (0.823, 0.765, 2.353)),
-        ((0, 0.9, 1.0, 3.5), (0.712, 0.000, 0.712)),
-        ((3, 0.4, 1.0, 3.5), (0.814, 0.000, 0.814)),
-        ((12, 3.0, 4.0, 12.0), (0.022, 0.000, 0.022)),
+        ((0, 0.3, 0.8, 3.0), (0.914, 0.962, 2.839), True),
+        ((2, 0.3, 0.8, 3.0), (0.812, 0.760, 2.332), True),
+        ((0, 0.45, 1.5, 4.0), (0.840, 0.810, 2.460), True),
+        ((0, 0.9, 1.0, 3.5), (0.716, 0.002, 0.720), False),
+        ((3, 0.3, 1.0, 3.5), (0.718, 0.484, 1.687), False),
+        ((12, 3.0, 4.0, 12.0), (0.001, 0.000, 0.001), False),
     ]
-    for (clashes, epi, overall, pae), (want_base, want_gate, want_comp) in cases:
+    for (clashes, epi, overall, pae), (want_base, want_gate, want_comp), want_pass in cases:
         got = S.composite_breakdown(clashes, epi, overall, pae)
         assert abs(got["base"] - want_base) < 2e-3, (clashes, epi, overall, pae, got["base"], want_base)
         assert abs(got["gate"] - want_gate) < 2e-3, (got["gate"], want_gate)
         assert abs(got["composite"] - want_comp) < 2e-3, (got["composite"], want_comp)
-    # the passing designs clear 1.8, the failing ones do not
-    assert S.passes(2.897) and S.passes(2.353)
-    assert not S.passes(0.712) and not S.passes(0.814)
+        assert S.passes(got["composite"]) is want_pass
+
+
+def test_aom_soft_clash_gate_and_rank_pool():
+    # At 3 clashes with good RMSDs/pAE, V7.RA gate is 0.5 (cannot pass: 1.687) whereas V7.AOM soft
+    # gate (3.4, 0.4) keeps it higher (~0.54 gate -> >1.8) per §3.5.
+    ra = S.composite_breakdown(3.0, 0.3, 0.8, 3.0, clash_method="antibody")
+    aom = S.composite_breakdown(3.0, 0.3, 0.8, 3.0, clash_method="aom")
+    assert aom["gate"] > ra["gate"]
+
+    # mark_aom_rank_pool keeps ceil(1.3 * cap) lowest finite scores, ignoring NaNs
+    flags = C.mark_aom_rank_pool([5.0, float("nan"), 1.0, 3.0, 2.0, 4.0], cap=2, pool_factor=1.3)
+    assert flags == [False, False, True, True, True, False], flags
+    assert C.mark_aom_rank_pool([], cap=10) == []
+    assert C.mark_aom_rank_pool([1.0, 2.0], cap=0) == [False, False]
+
+
+def test_v7_presets():
+    ra = CFG.get_preset("v7")
+    aom = CFG.get_preset("v7aom")
+    assert ra == CFG.V7_RA and aom == CFG.V7_AOM
+    assert ra.clash.backbone_threshold_antibody == 3 and ra.generation.round1_first_wave == 500
+    assert ra.generation.target_scaffolds == 150 and ra.generation.max_generation_tries == 1000
+    assert ra.composite.stop_top10_median == 2.6 and ra.generation.futility_after_round == 2
+    assert aom.clash.clash_method == "aom" and aom.clash.aom_clash_filter_pool == 1.3
+    assert aom.generation.round1_first_wave == 300 and aom.generation.target_scaffolds == 100
+    assert aom.generation.max_rounds == 4 and aom.generation.futility_after_round is None
+    assert aom.composite.stop_top10_median == 1.8
+    assert CFG.DEFAULT.generation.noise_levels == (0.5, 0.8)
 
 
 def test_composite_na_safe():

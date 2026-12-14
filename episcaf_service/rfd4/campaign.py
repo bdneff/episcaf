@@ -19,6 +19,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import random
 import subprocess
 import threading
 import time
@@ -29,7 +30,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import numpy as np
 
 from episcaf_service.rfd4 import clash, fold, generate, geom, read, rounds, score, slurm, timing, topology, viewer
-from episcaf_service.rfd4.config import DEFAULT, EngineConfig
+from episcaf_service.rfd4.config import DEFAULT, EngineConfig, get_preset
 
 
 def epitope_native_residues(epitope) -> list:
@@ -168,7 +169,10 @@ def evaluate_design(design: read.RFD4Design, native: read.Structure, af2_struct:
     af_clashes, af_clashes_strict = clash.count_clashing_residues(af2_epi_bb, nbb, sc_xyz, sc_resid,
                                                                   antibody, antigen, cfg.clash)
 
-    comp = score.composite(af_clashes, epitope_rmsd, overall_rmsd, mean_pae, cfg.composite)
+    comp = score.composite(
+        af_clashes, epitope_rmsd, overall_rmsd, mean_pae,
+        cfg.composite, clash_method=cfg.clash.clash_method,
+    )
     return {"epitope_rmsd": epitope_rmsd, "overall_rmsd": overall_rmsd, "overall_pae": mean_pae,
             "af_clashes": af_clashes, "af_clashes_strict": af_clashes_strict, "composite": comp}
 
@@ -220,6 +224,7 @@ class Candidate:
     parent_id: str = ""             # seed design_id a child was re-noised from
     partial_t: float = None         # the child's noise fraction
     ca: "np.ndarray" = None         # full-chain CA in the native epitope frame (pre-AF2 dedupe, §2.3)
+    backbone_aom: float | None = None
 
 
 def select_scaffolds(pool: list[Candidate], target_n: int) -> list[Candidate]:
@@ -230,6 +235,21 @@ def select_scaffolds(pool: list[Candidate], target_n: int) -> list[Candidate]:
     N — possibly 0 — when fewer than N cleared the backbone gate."""
     passers = [c for c in pool if c.passes]
     return sorted(passers, key=lambda c: c.backbone_clashes)[:target_n]
+
+
+def select_random_survivors(
+    pool: list[Candidate], cap: int, rng: random.Random
+) -> tuple[list[Candidate], list[Candidate]]:
+    """Sample up to `cap` passing candidates without replacement; return (selected, reservoir)."""
+    passers = [c for c in pool if c.passes]
+    if cap <= 0:
+        return [], passers
+    if len(passers) <= cap:
+        return passers, []
+    chosen_idx = set(rng.sample(range(len(passers)), cap))
+    selected = [c for i, c in enumerate(passers) if i in chosen_idx]
+    remaining = [c for i, c in enumerate(passers) if i not in chosen_idx]
+    return selected, remaining
 
 
 def wave_size(target_n: int, n_passed: int, n_generated: int,
@@ -332,12 +352,16 @@ def _final_summary(epitope, antibody_chains, rounds_run, results, n_generated, c
     # weighted Tamarind-hours UNIT (John §2.4: 0.17 WH per RFD4 job, 0.034 per AF2 design) — a cost unit
     # for comparison with his table, NOT our wall-clock on Gemini.
     rfd4_jobs = math.ceil(n_generated / max(cfg.generation.designs_per_job, 1))
+    top10_med = rounds.top10_median([r.composite for r in scored])
+    reason = rounds.stop_reason([r.composite for r in results], rounds_run, cfg) or ""
     return {"epitope": epitope, "antibody": ",".join(antibody_chains) if antibody_chains else "",
             "rounds": rounds_run, "designs_scored": len(scored),
             "best_composite": round(ranked[0].composite, 4) if ranked else "",
+            "top10_median_composite": round(top10_med, 4) if top10_med is not None else "",
             "designs_pass": sum(1 for r in scored if r.composite >= cfg.composite.success_composite),
             "median_epitope_rmsd_top10": round(float(np.median(epi_top10)), 4) if epi_top10 else "",
             "distinct_progenitors_top10": len({root[r.design_id] for r in top10}),
+            "stop_reason": reason,
             "weighted_hours": round(0.17 * rfd4_jobs + 0.034 * len(scored), 1)}
 
 
@@ -390,12 +414,9 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
                               if (a["chain"], a["resi"]) in epi_set and a["elem"].upper() != "H"], float)
         antibody_chains = tuple(viewer.detect_antibody_chains(nat_atoms, antigen_chains, epi_heavy))
 
-    # No-antibody accessibility (AOMclash): no Fab -> read the occupancy map so each design still gets an
-    # accessibility score (aom_s_p1_free) instead of nothing. Scorer is numpy/scipy + the vendored
-    # aom_map.pkl (fast, local). How this feeds the composite is a separate call (discuss w/ John); here
-    # we only compute + report it. Graceful: any failure (deps/map/frame) just leaves it None.
+    # No-antibody accessibility (AOMclash): build target when no Fab is present OR when clash_method=="aom".
     aom_mod = aom_target = None
-    if not antibody_chains:
+    if not antibody_chains or cfg.clash.clash_method == "aom":
         try:
             from episcaf_analysis.aomclash import score as aom_mod  # noqa: PLC0415
             aom_target = aom_mod.build_target(native_path or antigen_path, epitope)
@@ -439,6 +460,30 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
     counter = {"n": 0}                 # global backbone id counter (unique across rounds, for AF2)
     cif_of: dict[str, str] = {}        # design_id -> its generated CIF (re-noised when it seeds, §1.2)
 
+    def _backbone_aom_score(design: read.RFD4Design) -> float | None:
+        if aom_mod is None or aom_target is None:
+            return None
+        try:
+            remap = _src_to_native(design, epitope_native)
+            ordinal = {sid: i for i, sid in enumerate(design.seq_ids)}
+            nat_to_pos = {}
+            for s in design.epitope_seq_ids:
+                if s in design.native_of and s in ordinal:
+                    _ch, src_rn = design.native_of[s]
+                    if src_rn in remap:
+                        nat_to_pos[remap[src_rn]] = ordinal[s] + 1
+            epi_pos = [nat_to_pos[nr] for nr in epitope_native if nr in nat_to_pos]
+            if len(epi_pos) != len(epitope_native):
+                return None
+            atoms_list = [
+                (a.name, "A", ordinal[a.seq_id] + 1, float(a.xyz[0]), float(a.xyz[1]), float(a.xyz[2]))
+                for a in design.atoms
+                if a.seq_id in ordinal and a.element.upper() != "H"
+            ]
+            return aom_mod.aomclash_score(aom_target, atoms_list, epi_pos)
+        except Exception:
+            return None
+
     def _ingest(cif_paths, round_idx, job_type, parents=None, noise=None) -> list[Candidate]:
         """Read generated CIFs -> prefiltered Candidates (clash count + native-frame CA), tagging each
         with a global id, round and lineage. `parents`/`noise` are per-cif (children) or None (de-novo)."""
@@ -449,12 +494,20 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
             counter["n"] += 1
             cif_of[did] = str(cif)
             with rec.stage("backbone_prefilter", did):
-                bb_clash = backbone_prefilter_clashes(design, native, antibody_chains, epitope_native, cfg)
+                if cfg.clash.clash_method == "aom":
+                    bb_aom = _backbone_aom_score(design)
+                    bb_clash = 0
+                    passes_pre = True
+                else:
+                    bb_aom = None
+                    bb_clash = backbone_prefilter_clashes(design, native, antibody_chains, epitope_native, cfg)
+                    passes_pre = clash.passes_backbone_prefilter(bb_clash, cfg.clash)
             cands.append(Candidate(
-                did, design, bb_clash, clash.passes_backbone_prefilter(bb_clash, cfg.clash),
+                did, design, bb_clash, passes_pre,
                 round=round_idx, cif_path=str(cif), job_type=job_type,
                 parent_id=(parents[i] if parents else ""), partial_t=(noise[i] if noise else None),
-                ca=design_ca_native_frame(design, native, epitope_native)))
+                ca=design_ca_native_frame(design, native, epitope_native),
+                backbone_aom=bb_aom))
         return cands
 
     # The fold step is split into a GPU half (_fold_one) and a CPU half (_score_one). In-process mode
@@ -495,11 +548,10 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
             except Exception:
                 aom = None
         if aom is not None:
-            # No antibody -> the clash term is meaningless (af_clashes is 0). Put the AOMclash score in
-            # place of the clash count in the composite (Brandon's call, John §3.5): same 0.45 weight,
-            # and every design is ranked by its accessibility. af_clashes stays the (0) antibody count.
+            # No antibody (or V7.AOM) -> put the AOMclash score in place of the clash count in the
+            # composite with the §3.5 soft gate (3.4, 0.4). af_clashes stays the antibody count.
             m = {**m, "composite": score.composite(aom, m["epitope_rmsd"], m["overall_rmsd"],
-                                                   m["overall_pae"], cfg.composite)}
+                                                   m["overall_pae"], cfg.composite, clash_method="aom")}
         with prog_lock:
             prog["folded"] += 1
             _p(f"predicting structures {prog['folded']}")
@@ -570,13 +622,20 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
     all_results: list[DesignResult] = []
     round_rows: list[dict] = []
 
+    rng_seed_base = gen.random_seed_base
     # ---- round 1: de-novo waves (§2.2) ----
     _p("generating scaffolds")
     pool: list[Candidate] = []
     wave = 0
+    r1_job_size = (gen.round1_designs_per_job if max_tries >= gen.round1_designs_per_job
+                   else gen.designs_per_job)
+    first_wave = min(gen.round1_first_wave or target_n, max_tries)
     while True:
-        n_passed = sum(1 for c in pool if c.passes)
-        batch = wave_size(target_n, n_passed, counter["n"], gen.designs_per_job, max_tries)
+        if wave == 0:
+            batch = first_wave
+        else:
+            n_passed = sum(1 for c in pool if c.passes)
+            batch = wave_size(target_n, n_passed, counter["n"], r1_job_size, max_tries)
         if batch <= 0:
             break
         wave_out = gen_out / f"round_1_wave_{wave}"
@@ -584,15 +643,26 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
         with rec.stage("generation", wave=wave, n_requested=batch):
             _run_generation(argv, f"round 1 wave {wave}")
         pool += _ingest(sorted(wave_out.glob("inference_samples/*/*_generated.cif")), 1, "denovo")
+        if cfg.clash.clash_method == "aom":
+            scores = [c.backbone_aom if c.backbone_aom is not None else float(c.backbone_clashes) for c in pool]
+            for c, ok in zip(pool, clash.mark_aom_rank_pool(scores, target_n, cfg.clash.aom_clash_filter_pool)):
+                c.passes = ok
+            if sum(1 for c in pool if c.passes) >= target_n or counter["n"] >= max_tries:
+                break
         wave += 1
 
-    selected = select_scaffolds(pool, target_n)
+    r1_rng = random.Random(rng_seed_base + 1)
+    reservoir: list[Candidate] = []
+    if gen.use_reservoir:
+        selected, reservoir = select_random_survivors(pool, target_n, r1_rng)
+    else:
+        selected = select_scaffolds(pool, target_n)
     _write_selection(out, 1, selected)
     r1 = _fold_all(selected, 1)
     all_results += r1
     round_rows.append(_round_summary_row(1, "denovo", pool, r1, cfg))
 
-    # ---- seeded partial-diffusion rounds (§2.3): re-noise the best designs until pass/round cap ----
+    # ---- seeded partial-diffusion rounds (§2.3): children + fresh de-novo + reservoir fill ----
     round_idx = 1
     while not rounds.should_stop([r.composite for r in all_results], round_idx, cfg):
         seeds = rounds.select_seeds(all_results, cfg)       # best, diverse, pooled over all rounds (§1.3)
@@ -600,11 +670,12 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
             break                                           # nothing worth re-noising -> stop early
         round_idx += 1
         _p(f"round {round_idx}: generating children")
+        child_pairs = rounds.plan_children(seeds, cfg)
         children: list[Candidate] = []
-        for j, (seed, noise) in enumerate(rounds.plan_children(seeds, cfg)):   # (seed,noise) spread, capped
+        for j, (seed, noise) in enumerate(child_pairs):    # (seed, noise) spread, capped
             child_out = gen_out / f"round_{round_idx}_child_{j}"
             child_out.mkdir(parents=True, exist_ok=True)
-            child_spec = child_out / "refine.yaml"                             # re-noise the seed in place (§1.2)
+            child_spec = child_out / "refine.yaml"          # re-noise the seed in place (§1.2)
             generate.write_partial_diffusion_spec(cif_of[seed.design_id], child_spec)
             argv = list(rfd4_cmd) + generate.partial_diffusion_argv(
                 str(child_spec), str(child_out), gen.designs_per_job, noise)[1:]
@@ -613,14 +684,62 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
             cifs = sorted(child_out.glob("inference_samples/*/*_generated.cif"))
             children += _ingest(cifs, round_idx, "partial",
                                 parents=[seed.design_id] * len(cifs), noise=[noise] * len(cifs))
-        # dedupe children against every design kept so far, pre-AF2 (§2.3); cap AF2 per round (§1.3)
+
+        fresh_denovo: list[Candidate] = []
+        n_denovo_jobs = max(0, gen.seeded_total_jobs - len(child_pairs)) if gen.seeded_total_jobs > 0 else 0
+        if n_denovo_jobs > 0:
+            denovo_n = n_denovo_jobs * gen.designs_per_job
+            denovo_out = gen_out / f"round_{round_idx}_denovo"
+            argv = list(rfd4_cmd) + generate.generate_argv(str(spec_path), str(denovo_out), denovo_n)[1:]
+            with rec.stage("generation", wave=f"r{round_idx}_denovo", n_requested=denovo_n):
+                _run_generation(argv, f"round {round_idx} denovo")
+            fresh_denovo = _ingest(
+                sorted(denovo_out.glob("inference_samples/*/*_generated.cif")),
+                round_idx, "denovo",
+            )
+
+        if cfg.clash.clash_method == "aom":
+            c_scores = [c.backbone_aom if c.backbone_aom is not None else float(c.backbone_clashes) for c in children]
+            for c, ok in zip(children, clash.mark_aom_rank_pool(
+                c_scores, gen.af2_children_max_per_round, cfg.clash.aom_clash_filter_pool
+            )):
+                c.passes = ok
+            d_scores = [c.backbone_aom if c.backbone_aom is not None else float(c.backbone_clashes) for c in fresh_denovo]
+            for c, ok in zip(fresh_denovo, clash.mark_aom_rank_pool(
+                d_scores, gen.af2_denovo_max_per_round, cfg.clash.aom_clash_filter_pool
+            )):
+                c.passes = ok
+
+        # dedupe passing children against every design kept so far, then diversity-pick (§2.3)
         kept = [r for r in all_results if r.ca is not None]
-        unique = rounds.dedupe_children([c for c in children if c.ca is not None], kept, cfg)
-        selected = select_scaffolds(unique, min(gen.af2_cap_per_round, max(len(unique), 1)))
+        passing_children = [c for c in children if c.passes and c.ca is not None]
+        unique = rounds.dedupe_children(passing_children, kept, cfg)
+        child_cap = min(gen.af2_children_max_per_round, gen.af2_cap_per_round)
+        sel_children = rounds.farthest_point_select(unique, child_cap)
+
+        # fresh de-novo slots + reservoir fill up to af2_cap_per_round (§1.3 / §2.3)
+        rk_rng = random.Random(rng_seed_base + round_idx)
+        rem_slots = max(0, gen.af2_cap_per_round - len(sel_children))
+        denovo_cap = min(gen.af2_denovo_max_per_round, rem_slots)
+        sel_denovo, leftover_denovo = select_random_survivors(fresh_denovo, denovo_cap, rk_rng)
+
+        fill_slots = max(0, gen.af2_cap_per_round - len(sel_children) - len(sel_denovo))
+        sel_fill: list[Candidate] = []
+        if fill_slots > 0 and (leftover_denovo or (gen.use_reservoir and reservoir)):
+            fill_pool = list(leftover_denovo) + (list(reservoir) if gen.use_reservoir else [])
+            for c in fill_pool:
+                c.passes = True
+            sel_fill, new_reservoir = select_random_survivors(fill_pool, fill_slots, rk_rng)
+            if gen.use_reservoir:
+                reservoir = new_reservoir
+        elif gen.use_reservoir:
+            reservoir.extend(leftover_denovo)
+
+        selected = sel_children + sel_denovo + sel_fill
         _write_selection(out, round_idx, selected)
         rk = _fold_all(selected, round_idx)
         all_results += rk
-        round_rows.append(_round_summary_row(round_idx, "partial", unique, rk, cfg))
+        round_rows.append(_round_summary_row(round_idx, "partial", unique + fresh_denovo, rk, cfg))
 
     # ---- write-out: ranked results + per-round + per-campaign summary (Appendix A) ----
     n_pass = sum(1 for r in all_results
@@ -654,14 +773,17 @@ def main():
     p.add_argument("--rfd4-cmd", default="rfd4-generate", help="generator command (shlex-split)")
     p.add_argument("--colabfold", default="colabfold_batch")
     p.add_argument("--af2-data", required=True, help="ColabFold params dir (--data)")
+    p.add_argument("--scale", default="pilot", choices=["pilot", "v7", "v7aom"],
+                   help="Engine preset: pilot (small default), v7 (V7.RA), or v7aom (V7.AOM)")
     args = p.parse_args()
 
     import shlex
-    predictor = fold.ColabFoldAF2(data_dir=args.af2_data, colabfold_bin=args.colabfold, cfg=DEFAULT.predictor)
+    cfg = get_preset(args.scale)
+    predictor = fold.ColabFoldAF2(data_dir=args.af2_data, colabfold_bin=args.colabfold, cfg=cfg.predictor)
     ab = tuple(c for c in args.antibody_chains.split(",") if c)
     results = run_campaign(args.antigen, args.epitope, args.out, predictor=predictor, native_path=args.native,
                            antibody_chains=ab, rfd4_cmd=tuple(shlex.split(args.rfd4_cmd)),
-                           num_replicates=args.num_replicates, cfg=DEFAULT)
+                           num_replicates=args.num_replicates, cfg=cfg)
     ranked = sorted((r for r in results if r.composite is not None), key=lambda r: -r.composite)
     print(f"{len(results)} designs scored; top composite "
           f"{ranked[0].composite:.3f} ({ranked[0].design_id})" if ranked else "no designs scored")

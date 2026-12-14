@@ -27,7 +27,8 @@ def _is_missing(v) -> bool:
 
 
 def composite_breakdown(af_clashes, epitope_rmsd, overall_rmsd, pae,
-                        cfg: CompositeConfig = DEFAULT.composite):
+                        cfg: CompositeConfig = DEFAULT.composite,
+                        clash_method: str = "antibody"):
     """Return {base, gate, composite} or None if any input is missing (NA-safe like the R)."""
     if any(_is_missing(v) for v in (af_clashes, epitope_rmsd, overall_rmsd, pae)):
         return None
@@ -39,19 +40,21 @@ def composite_breakdown(af_clashes, epitope_rmsd, overall_rmsd, pae,
             + cfg.w_overall_rmsd * s(overall_rmsd, *cfg.base_overall_rmsd)
             + cfg.w_pae * s(pae, *cfg.base_pae))
 
-    k = cfg.gate_steepness
-    gate = (s(epitope_rmsd, t, k / t)
-            * s(overall_rmsd, cfg.gate_overall_rmsd_mid, k)
-            * s(pae, cfg.gate_pae_mid, k)
-            * s(af_clashes, cfg.gate_clash_mid, k))
+    clash_gate = cfg.gate_clash_aom if clash_method == "aom" else cfg.gate_clash
+    gate = (s(epitope_rmsd, t, cfg.gate_steepness / t)
+            * s(overall_rmsd, *cfg.gate_overall_rmsd)
+            * s(pae, *cfg.gate_pae)
+            * s(af_clashes, *clash_gate))
 
     return {"base": base, "gate": gate, "composite": base + cfg.pass_bonus * gate}
 
 
 def composite(af_clashes, epitope_rmsd, overall_rmsd, pae,
-              cfg: CompositeConfig = DEFAULT.composite):
+              cfg: CompositeConfig = DEFAULT.composite,
+              clash_method: str = "antibody"):
     """Composite score, or None if any metric is missing."""
-    parts = composite_breakdown(af_clashes, epitope_rmsd, overall_rmsd, pae, cfg)
+    parts = composite_breakdown(af_clashes, epitope_rmsd, overall_rmsd, pae, cfg,
+                                clash_method=clash_method)
     return None if parts is None else parts["composite"]
 
 

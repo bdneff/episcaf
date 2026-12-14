@@ -21,18 +21,21 @@ class ClashConfig:
                                         #   antigen atom -> the position is antibody-compatible
     guard: float = 2.5                  # clash_overlap_guard_angstrom: closer than this to the
                                         #   antibody is a genuine overlap, shadow rule does not excuse it
-    backbone_threshold_antibody: int = 3   # drop a backbone with more clashing residues (pre-AF2)
-    backbone_threshold_aom: int = 7        # cutoff for the --clash-method aom fallback
+    backbone_threshold_antibody: int = 3   # drop a backbone with more clashing residues (pre-AF2, §3.4)
+    backbone_threshold_aom: int = 7        # fallback fixed cutoff when rank-pool is not used
+    clash_method: str = "antibody"         # "antibody" (V7.RA) | "aom" (V7.AOM)
+    aom_clash_filter_pool: float = 1.3     # §1.1 / §3.5: keep best ceil(pool * cap) AOM backbones
 
 
 # --- composite score (section 4). Brandon's design. s(x;m,k)=1/(1+exp(k*(x-m))), lower-is-better. ---
 @dataclass(frozen=True)
 class CompositeConfig:
-    epitope_rmsd_target: float = 0.5    # t: centres the epitope terms
+    epitope_rmsd_target: float = 0.6    # t: centres the epitope terms (v7 §1.1 / §4.1)
     success_composite: float = 1.8      # a design "passes" at/above this
-    success_designs: int = 3            # stop a campaign once this many pass
+    success_designs: int | None = None  # v7 default off; stop rules read stop_top10_median instead
+    stop_top10_median: float | None = 2.6   # §1.3: V7.RA=2.6, V7.AOM=1.8
     pass_bonus: float = 2.0             # composite = base + pass_bonus * gate
-    gate_steepness: float = 12.0        # steepness of every gate sigmoid
+    gate_steepness: float = 12.0        # epitope RMSD gate steepness = gate_steepness / t
 
     # base term weights (sum to 1.0): accessibility(AFclashes), epitope_rmsd, overall_rmsd, pae
     w_clash: float = 0.45
@@ -41,40 +44,44 @@ class CompositeConfig:
     w_pae: float = 0.10
 
     # base-term sigmoid (midpoint, steepness); epitope terms derive from the target t
-    base_clash: tuple[float, float] = (6.0, 0.5)
+    base_clash: tuple[float, float] = (3.0, 0.8)
     base_overall_rmsd: tuple[float, float] = (2.0, 4.0)
     base_pae: tuple[float, float] = (5.0, 0.8)
     # epitope base: (t, 4.0/t); gate epitope: (t, gate_steepness/t). Computed in score.py from target.
 
-    # gate midpoints for the non-epitope terms (steepness = gate_steepness)
-    gate_overall_rmsd_mid: float = 2.0
-    gate_pae_mid: float = 5.0
-    gate_clash_mid: float = 0.5
+    # gate (midpoint, steepness) tuples (§4.1 & §3.5)
+    gate_overall_rmsd: tuple[float, float] = (2.0, 6.0)
+    gate_pae: tuple[float, float] = (5.0, 2.4)
+    gate_clash: tuple[float, float] = (3.0, 1.2)
+    gate_clash_aom: tuple[float, float] = (3.4, 0.4)
 
 
-# --- generation defaults. PILOT SCALE: deliberately small to bound per-click GPU cost; John's
-# research scales (125 jobs/wave, up to 5000 designs) are far larger. Tune per the pilot budget. ---
+# --- generation defaults. PILOT SCALE keeps small default target_scaffolds=32; V7_RA / V7_AOM
+# presets below match John Altin's locked v7 production scales (§1.3, commit d8c0594). ---
 @dataclass(frozen=True)
 class GenerationConfig:
-    designs_per_job: int = 8            # RFD4-Proteina returns 8 designs/job (numDesigns)
+    designs_per_job: int = 8            # seeded-round RFD4 batch size (numDesigns)
+    round1_designs_per_job: int = 100   # §1.1 / §1.3 Round-1 RFD4 batch size
+    round1_first_wave: int | None = None   # None -> target_scaffolds; V7.RA=500, V7.AOM=300
     sampling_effort: str = "thinking_high"   # thinking_low|medium|high
     unindex_motif: bool = True          # model places the islands (C_CRDGRP, not absolute coords)
     fix_motif_sequence: bool = True     # keep the native epitope sequence (C_SEQ)
     refold_designs: bool = False        # RFD4's own refolder off; AF2 is the structure-prediction step
-    # --- phase 3: seeded partial-diffusion rounds (John §1.3/§2.3). The seed/stop/child decision logic
-    # is in rfd4/rounds.py (tested); campaign.run_campaign drives the round loop on top of it. Values are
-    # John's §1.3 "Round, selection and stopping parameters" (low-scale column, which the §6 benchmark
-    # uses); keep the provenance if retuned. The partial-diffusion GENERATE call is the one cluster-only
-    # seam (generate.partial_diffusion_argv) — confirm its RFD4-Proteina CLI args on a Gemini smoke run. ---
-    noise_levels: tuple[float, ...] = (0.3, 0.5, 0.8)   # §1.3 child noise levels (partialMode/noiseLevel)
-    max_rounds: int = 5                 # §1.3 max_rounds: stop after this many rounds
+    # --- phase 3: seeded partial-diffusion rounds (John §1.3/§2.3, locked v7 rules) ---
+    noise_levels: tuple[float, ...] = (0.5, 0.8)   # §1.3 / §7: 0.3 dropped (0/3,219 passed dedupe)
+    max_rounds: int = 5                 # §1.3 max_rounds (V7.RA=5, V7.AOM=4)
     n_seeds_max: int = 5                # §1.3 n_seeds_max: seeds carried to the next round (best-scoring)
     seed_min_composite: float = 0.5     # §1.3 seed_min_composite: a design must beat this to seed
     seed_min_separation: float = 1.0    # §1.3 seed_min_separation: seeds >= this CA RMSD apart (Å)
     dedupe_rmsd: float = 0.3            # §1.3 dedupe_rmsd: drop a child within this CA RMSD of a kept design (Å)
-    af2_cap_per_round: int = 100        # §1.3 af2_cap_per_round: most designs scored per seeded round
-    child_fraction: float = 0.5         # §1.3 child_fraction: up to half a seeded round's AF2 slots are children
-    af2_denovo_max_per_round: int = 50  # §1.3 af2_denovo_max_per_round (low scale): fresh de-novo scored per seeded round
+    af2_cap_per_round: int = 150        # §1.3 af2_cap_per_round: most designs scored per seeded round
+    af2_children_max_per_round: int = 100   # §1.3 / §2.3 farthest-point child cap
+    af2_denovo_max_per_round: int = 50  # §1.3 fresh de-novo scored per seeded round
+    seeded_total_jobs: int = 25         # §1.3 / §2.3: child jobs + de-novo jobs per seeded round
+    use_reservoir: bool = True          # §1.3 unscored survivors wait in reservoir for later rounds
+    futility_after_round: int | None = 2   # §1.3 stop after this round if best composite < threshold
+    futility_composite: float = 0.8
+    random_seed_base: int = 103         # §1.3: random selections seeded by 103 + round_idx
     seed_pool_all_rounds: bool = True   # §1.3 seed_pool=all_rounds: seeds re-picked from every design scored so far
 
     # --- scaffold budget (the user-facing knob) ---
@@ -159,3 +166,60 @@ class EngineConfig:
 
 
 DEFAULT = EngineConfig()
+
+V7_RA = EngineConfig(
+    clash=ClashConfig(clash_method="antibody", backbone_threshold_antibody=3),
+    composite=CompositeConfig(stop_top10_median=2.6, success_designs=None),
+    generation=GenerationConfig(
+        target_scaffolds=150,
+        max_scaffolds=320,
+        max_generation_tries=1000,
+        round1_first_wave=500,
+        round1_designs_per_job=100,
+        max_rounds=5,
+        af2_cap_per_round=150,
+        af2_children_max_per_round=100,
+        af2_denovo_max_per_round=50,
+        seeded_total_jobs=25,
+        use_reservoir=True,
+        futility_after_round=2,
+        futility_composite=0.8,
+    ),
+)
+
+V7_AOM = EngineConfig(
+    clash=ClashConfig(clash_method="aom", aom_clash_filter_pool=1.3),
+    composite=CompositeConfig(stop_top10_median=1.8, success_designs=None),
+    generation=GenerationConfig(
+        target_scaffolds=100,
+        max_scaffolds=320,
+        max_generation_tries=300,
+        round1_first_wave=300,
+        round1_designs_per_job=100,
+        max_rounds=4,
+        af2_cap_per_round=150,
+        af2_children_max_per_round=100,
+        af2_denovo_max_per_round=50,
+        seeded_total_jobs=25,
+        use_reservoir=True,
+        futility_after_round=None,
+    ),
+)
+
+PRESETS = {
+    "pilot": DEFAULT,
+    "v7": V7_RA,
+    "v7.ra": V7_RA,
+    "v7_ra": V7_RA,
+    "v7aom": V7_AOM,
+    "v7.aom": V7_AOM,
+    "v7_aom": V7_AOM,
+}
+
+
+def get_preset(name: str) -> EngineConfig:
+    """Look up a named EngineConfig preset (case-insensitive)."""
+    key = str(name).strip().lower()
+    if key not in PRESETS:
+        raise ValueError(f"unknown preset {name!r}; expected one of {sorted(PRESETS)}")
+    return PRESETS[key]

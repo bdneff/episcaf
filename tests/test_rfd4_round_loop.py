@@ -29,13 +29,15 @@ EPITOPE = "A:10-11"
 def _small_cfg(slurm_mode=False):
     """Tiny scale so the loop is fast but still fans out: 2 scaffolds/round, 2 designs/job, 2 noise
     levels, de-novo composites below the pass bar but above the seed bar, children that pass."""
+    comp = CFG.CompositeConfig(stop_top10_median=None, success_designs=3)
     gen = CFG.GenerationConfig(designs_per_job=2, target_scaffolds=2, max_scaffolds=8,
                                max_generation_tries=2, af2_cap_per_round=4, n_seeds_max=2,
-                               noise_levels=(0.3, 0.5), seed_min_composite=0.5,
-                               seed_min_separation=1.0, dedupe_rmsd=0.3, max_rounds=5)
+                               noise_levels=(0.5, 0.8), seed_min_composite=0.5,
+                               seed_min_separation=1.0, dedupe_rmsd=0.3, max_rounds=5,
+                               seeded_total_jobs=0, futility_after_round=None)
     ex = CFG.ExecutionConfig(mode="slurm", fold_chunk_size=2, poll_seconds=0) if slurm_mode \
         else CFG.ExecutionConfig()
-    return CFG.EngineConfig(generation=gen, execution=ex)
+    return CFG.EngineConfig(composite=comp, generation=gen, execution=ex)
 
 
 def _install_fakes(monkey: list, slurm_mode: bool = False):
@@ -127,7 +129,7 @@ def test_round_loop_seeds_and_stops():
     assert r1 and all(r.job_type == "denovo" and r.parent_id == "" for r in r1), r1
     assert r2 and all(r.job_type == "partial" for r in r2), r2
     assert all(r.parent_id in {x.design_id for x in r1} for r in r2), "children must point at round-1 seeds"
-    assert all(r.partial_t in (0.3, 0.5) for r in r2), "children carry their noise level"
+    assert all(r.partial_t in (0.5, 0.8) for r in r2), "children carry their noise level"
     assert max(r.round for r in results) == 2, "should stop at round 2 once 3 designs pass"
 
 
@@ -142,7 +144,7 @@ def test_round_loop_slurm_mode_matches_inprocess():
     assert r1 and all(r.job_type == "denovo" and r.parent_id == "" for r in r1), r1
     assert r2 and all(r.job_type == "partial" for r in r2), r2
     assert all(r.parent_id in {x.design_id for x in r1} for r in r2), "children must point at round-1 seeds"
-    assert all(r.partial_t in (0.3, 0.5) for r in r2), "children carry their noise level"
+    assert all(r.partial_t in (0.5, 0.8) for r in r2), "children carry their noise level"
     assert max(r.round for r in results) == 2, "should stop at round 2 once 3 designs pass"
 
 
@@ -166,6 +168,43 @@ def test_round_loop_writes_summary_files():
         header = (out / "final_results.csv").read_text().splitlines()[0]
         for col in ("round", "job_type", "parent_id", "partial_t"):
             assert col in header, header
+
+
+def test_v7_mixed_seeded_round_and_futility_stop():
+    """Verify v7 seeded round mixes partial children + fresh de-novo + reservoir fill and stops on futility."""
+    comp = CFG.CompositeConfig(stop_top10_median=2.6, success_designs=None)
+    gen = CFG.GenerationConfig(
+        designs_per_job=2, target_scaffolds=2, max_scaffolds=10,
+        max_generation_tries=4, round1_first_wave=4, round1_designs_per_job=4,
+        af2_cap_per_round=6, af2_children_max_per_round=4, af2_denovo_max_per_round=2,
+        seeded_total_jobs=5, n_seeds_max=2, noise_levels=(0.5, 0.8),
+        seed_min_composite=0.5, seed_min_separation=1.0, dedupe_rmsd=0.3,
+        max_rounds=5, futility_after_round=2, futility_composite=0.8, use_reservoir=True,
+    )
+    cfg = CFG.EngineConfig(composite=comp, generation=gen)
+    monkey = []
+    predictor = _install_fakes(monkey)
+    # Override fake_eval so all composites are 0.65 (above seed_min 0.5, below futility 0.8)
+    orig_eval = C.evaluate_design
+    C.evaluate_design = lambda *a, **k: {
+        "epitope_rmsd": 0.3, "overall_rmsd": 0.8, "overall_pae": 3.0,
+        "af_clashes": 0, "af_clashes_strict": 0, "composite": 0.65,
+    }
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "v7_run"
+            results = C.run_campaign("antigen.pdb", EPITOPE, str(out), predictor=predictor,
+                                     antibody_chains=("H",), cfg=cfg)
+            r2 = [r for r in results if r.round == 2]
+            assert any(r.job_type == "partial" for r in r2)
+            assert any(r.job_type == "denovo" for r in r2)
+            summ = next(csv.DictReader((out / "final_summary.csv").open()))
+            assert summ["rounds"] == "2"
+            assert summ["stop_reason"] == "futility"
+    finally:
+        C.evaluate_design = orig_eval
+        for obj, name, orig in monkey:
+            setattr(obj, name, orig)
 
 
 def main():

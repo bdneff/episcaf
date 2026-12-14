@@ -3,7 +3,7 @@
 **Keep this current.** Update it in the same change whenever a page, link, endpoint, feature, or the
 engine changes. It's the single source of truth for *what the platform is and where things live*.
 
-_Last updated: 2026-12-02 (RFD4 engine live; AOMclash no-antibody term wired into the composite; scaffold-count knob in the submit UI; cloud-lysozyme backend removed; scaffold.html upload-only; `pilot.js` surfaces the real server error; **the CPU controller + gpu:1 fold-array execution path (`mode="slurm"`) is built and unit-tested — see §6 Execution topology; scaffold cap raised to 320 for John's §6 ~300 scale; RFD4 input is now epitope-chain-only (4XAK fix)**)._
+_Last updated: 2026-12-14 (RFD4 engine live; AOMclash no-antibody term wired into the composite; scaffold-count knob in the submit UI; cloud-lysozyme backend removed; scaffold.html upload-only; `pilot.js` surfaces the real server error; **the CPU controller + gpu:1 fold-array execution path (`mode="slurm"`) is built and unit-tested — see §6 Execution topology; scaffold cap raised to 320 for John's §6 ~300 scale; RFD4 input is now epitope-chain-only (4XAK fix); v7 parity sync: `V7_RA` / `V7_AOM` presets matching John's commit `d8c0594` with `t = 0.6 A`, noise `0.5/0.8`, top-10 median + Round-2 futility stopping, reservoir + mixed seeded rounds, `--scale {pilot,v7,v7aom}`**)._
 
 ---
 
@@ -244,8 +244,10 @@ Carried:
   (currently a sphere). A future calibration (isotonic s_p1_free→clash-count) could put it on a count
   scale, but the raw score ranks identically (monotone).
 - Phase 3: seeded partial-diffusion rounds. **Round loop DONE + CPU-tested** (`rfd4/campaign.run_campaign`
-  drives round 1 de-novo → seed/stop/dedupe via the tested `rfd4/rounds.py` → partial-diffusion children,
-  noise 0.3/0.5/0.8, until `success_designs` pass or `max_rounds`; §1.3 dials in GenerationConfig;
+  drives round 1 de-novo → seed/stop/dedupe via `rfd4/rounds.py` → mixed seeded rounds of partial-diffusion
+  children at noise `0.5/0.8` plus fresh de-novo and reservoir fill, stopping on `top-10 median` (`2.6` for
+  `V7_RA`, `1.8` for `V7_AOM`), Round-2 futility (`< 0.8` for `V7_RA`), or `max_rounds` (`5` / `4`);
+  `V7_RA` and `V7_AOM` presets selectable via `--scale {pilot,v7,v7aom}`; §1.3 dials in GenerationConfig;
   lineage columns `round`/`job_type`/`parent_id`/`partial_t` on the results CSV; per-round
   `rounds_summary.csv` + `af2_selection_R<k>.csv` and a per-campaign `final_summary.csv` in John's §6.2 /
   Appendix-A shape; `tests/test_rfd4_round_loop.py`). The partial-diffusion generate call is

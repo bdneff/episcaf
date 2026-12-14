@@ -13,6 +13,8 @@ composite's `AFclashes` term. `AFclashes_strict` is the same count with the shad
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from episcaf_service.rfd4.config import DEFAULT, ClashConfig
@@ -74,3 +76,19 @@ def passes_backbone_prefilter(clash_count: int, cfg: ClashConfig = DEFAULT.clash
     """Keep an RFD4 backbone for AF2 iff its clash count is within the pre-filter threshold."""
     threshold = cfg.backbone_threshold_aom if method == "aom" else cfg.backbone_threshold_antibody
     return clash_count <= threshold
+
+
+def mark_aom_rank_pool(scores: list[float], cap: int, pool_factor: float = 1.3) -> list[bool]:
+    """V7.AOM pre-filter (§3.5): keep lowest `min(len(scores), ceil(pool_factor * cap))` scores."""
+    flags = [False] * len(scores)
+    if not scores or cap <= 0 or pool_factor <= 0:
+        return flags
+    keep_n = min(len(scores), math.ceil(pool_factor * cap))
+    valid = [
+        (float(s), idx) for idx, s in enumerate(scores)
+        if s is not None and not (isinstance(s, float) and math.isnan(s))
+    ]
+    valid.sort(key=lambda pair: (pair[0], pair[1]))
+    for _, idx in valid[:keep_n]:
+        flags[idx] = True
+    return flags

@@ -4,7 +4,7 @@ Pure decision logic; the cluster runs the round loop on top. Run: python tests/t
 import numpy as np
 
 from episcaf_service.rfd4 import rounds
-from episcaf_service.rfd4.config import DEFAULT
+from episcaf_service.rfd4.config import DEFAULT, V7_AOM, V7_RA, CompositeConfig, EngineConfig
 
 
 def _d(composite, offset):
@@ -35,21 +35,45 @@ def test_select_seeds_caps_at_n_max():
     assert len(seeds) == DEFAULT.generation.n_seeds_max        # 5
 
 
-def test_should_stop_on_success_designs():
-    assert rounds.should_stop([1.9, 2.0, 1.85], round_idx=1, cfg=DEFAULT)      # 3 >= 1.8
-    assert not rounds.should_stop([1.9, 2.0, 1.2], round_idx=1, cfg=DEFAULT)   # only 2 pass
+def test_should_stop_on_success_designs_when_enabled():
+    cfg_sd = EngineConfig(composite=CompositeConfig(stop_top10_median=None, success_designs=3))
+    assert rounds.stop_reason([1.9, 2.0, 1.85], round_idx=1, cfg=cfg_sd) == "success_designs"
+    assert rounds.stop_reason([1.9, 2.0, 1.2], round_idx=1, cfg=cfg_sd) is None
 
 
-def test_should_stop_on_max_rounds():
-    assert rounds.should_stop([0.5, 0.6], round_idx=5, cfg=DEFAULT)
-    assert not rounds.should_stop([0.5, 0.6], round_idx=4, cfg=DEFAULT)
+def test_should_stop_v7_top10_median_futility_and_max_rounds():
+    # Fewer than 10 scored designs must NOT trigger top10_median stop
+    assert rounds.stop_reason([2.9] * 9, round_idx=1, cfg=V7_RA) is None
+    assert rounds.stop_reason([2.7] * 10 + [0.5], round_idx=1, cfg=V7_RA) == "top10_median"
+    # V7_AOM has lower top-10 median threshold (1.8)
+    assert rounds.stop_reason([1.9] * 10, round_idx=1, cfg=V7_AOM) == "top10_median"
+    assert rounds.stop_reason([1.9] * 10, round_idx=1, cfg=V7_RA) is None
+
+    # Futility after round 2 when best < 0.8 under V7_RA, ignored at round 1 and under V7_AOM
+    assert rounds.stop_reason([0.7] * 10, round_idx=1, cfg=V7_RA) is None
+    assert rounds.stop_reason([0.7] * 10, round_idx=2, cfg=V7_RA) == "futility"
+    assert rounds.stop_reason([0.85] * 10, round_idx=2, cfg=V7_RA) is None
+    assert rounds.stop_reason([0.7] * 10, round_idx=2, cfg=V7_AOM) is None
+
+    # Max rounds: 5 for V7_RA, 4 for V7_AOM
+    assert rounds.stop_reason([1.2] * 10, round_idx=4, cfg=V7_RA) is None
+    assert rounds.stop_reason([1.2] * 10, round_idx=5, cfg=V7_RA) == "max_rounds"
+    assert rounds.stop_reason([1.2] * 10, round_idx=4, cfg=V7_AOM) == "max_rounds"
 
 
 def test_plan_children_one_per_noise_capped():
     seeds = [_d(1.0, i) for i in range(3)]
     pairs = rounds.plan_children(seeds, DEFAULT)
-    assert len(pairs) == 3 * len(DEFAULT.generation.noise_levels)              # 3 seeds x 3 noise
-    assert {p[1] for p in pairs} == set(DEFAULT.generation.noise_levels)
+    assert DEFAULT.generation.noise_levels == (0.5, 0.8)
+    assert len(pairs) == 3 * len(DEFAULT.generation.noise_levels)              # 3 seeds x 2 noise
+    assert {p[1] for p in pairs} == {0.5, 0.8}
+
+
+def test_farthest_point_select_maximizes_spread():
+    cands = [_d(1.0, 0.0), _d(1.0, 1.0), _d(1.0, 10.0), _d(1.0, 20.0)]
+    picked = rounds.farthest_point_select(cands, 3)
+    offs = sorted(p["ca"][0, 0] for p in picked)
+    assert offs == [0.0, 10.0, 20.0], offs
 
 
 def test_dedupe_drops_near_copies():
