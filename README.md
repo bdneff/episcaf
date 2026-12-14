@@ -19,6 +19,8 @@ PfEMP1/EPCR minibinder arm** into one file, `data/libraries/dp4_library.csv` (**
 off whole to the LadnerLab oligo encoder (`episcaf_pipeline/oligo_encoding/`).
 
 **DP4 status (2026-07-23): built, encoded, gated, and synthesis-ready.** The episcaf library was selected
+
+> **Current focus (2026-12-14):** The DP4 assay binding data (`IM0276`) has returned and is written up in `results/dp4_ml/dp4_ml_findings.tex` and `results/feature_model/FEATURE_CATALOG.md`. Active development has shifted to the RFD4 v7 engine and DP5 (`docs/HANDOFF.md`, `docs/PLATFORM.md`).
 under the soft-gate scorer (`antibody_softgate`, epitope-PAE midpoint 2.5, manuscript `sec:composite`); the
 whole library (episcaf + minibinders, encoded together into one PepSeq assay) was encoded to DNA and gated
 into `data/libraries/dp4_order_file.csv` — 36,000 oligos, each 349 nt with the 20-mer adapters, every core
@@ -244,7 +246,6 @@ See `docs/MIGRATION.md` for exactly what moved where,
 4-filter definitions, and `docs/CYLINDER_PARAMS.md` for the cylinder geometry
 parameters (provenance + the ground-truth sweep that chooses them).
 
-The library is ordered; the assay binding data returns in ~4 weeks.
-`docs/DP4_RESULTS_ANALYSIS.md` is the staged plan for reading it — the turnkey join
-(`scripts/build_dp4_binding_join.py`, self-check passes today) and the per-arm questions the
-data answers. It mirrors the DP3 binding analysis (`scripts/build_dp3_binding_join.py`).
+The DP4 binding readout (`IM0276`) has returned and been analyzed in
+`results/dp4_ml/dp4_ml_findings.tex` (`docs/DP4_RESULTS_ANALYSIS.md` records the original analysis
+plan and turnkey join). It mirrors the DP3 binding analysis (`scripts/build_dp3_binding_join.py`).

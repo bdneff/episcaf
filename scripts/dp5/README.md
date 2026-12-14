@@ -22,14 +22,24 @@ Check progress anytime (from a node mounting `/tgen_labs`, or via `srun -p compu
 python scripts/dp5/status.py
 ```
 
-## Swapping in John's Trimmed 1,021-Row CSV Mid-Run
+## Task Manifest & Status on Gemini
 
 Every task output folder under `$WS/dp5_rfd4/runs/` is keyed by `(PDB, epitope, clashFilterToUse)` rather than CSV row number, and tasks execute in priority order (`polyclonal_responses` -> `mAb_scaffolding` -> `mAb_epitope_mapping` -> `mAb_scaffolding_dropIslands`).
 
-When John sends the trimmed 1,021-row `DP5_epiScafTasks.csv`:
-1. Place it at `/tgen_labs/altin/alphafold3/workspace/episcaf_v2_bneff/dp5_rfd4/DP5_epiScafTasks.csv` (which `launch_dp5_round1.sbatch` automatically prefers over `data/dp5/DP5_epiScafTasks.csv`), or replace `data/dp5/DP5_epiScafTasks.csv`.
-2. Cancel any still-queued old array tasks if desired (`scancel <OLD_ARRAY_JOB_ID>`) and run `sbatch scripts/dp5/launch_dp5_round1.sbatch`.
+The trimmed 1,021-row `data/dp5/DP5_epiScafTasks.csv` is committed on `rfd4-engine`. All 280 `polyclonal_responses` Round-1 tasks have completed on Gemini (`152,816` designs generated, `76,033` passing).
+
+If you ever need to override the committed manifest on the cluster:
+1. Place the updated CSV at `/tgen_labs/altin/alphafold3/workspace/episcaf_v2_bneff/dp5_rfd4/DP5_epiScafTasks.csv` (which `launch_dp5_round1.sbatch` prefers automatically over `data/dp5/DP5_epiScafTasks.csv`), or update `data/dp5/DP5_epiScafTasks.csv`.
+2. Cancel any still-queued old array tasks (`scancel <OLD_ARRAY_JOB_ID>`) and run `sbatch scripts/dp5/launch_dp5_round1.sbatch`.
 3. Completed tasks (with `_DONE.json`) are skipped automatically, and partially completed tasks resume from their finished `round_1_wave_*` folders on disk.
+
+## Exporting Round-1 Results
+
+Export task summaries, selected survivors, and full design tables to `$WS/dp5_rfd4/exports/<tag>/` using stdlib Python:
+
+```bash
+python3 scripts/dp5/export_round1.py --categories polyclonal_responses
+```
 
 ## Deepening Easy Targets Later
 

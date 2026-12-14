@@ -71,7 +71,7 @@ Pilot modes (`EPISCAF_PILOT_MODE`): `manual-gemini` (**the RFD4 pilot** — any 
 
 Port of John Altin's RFD4 pipeline (see `~/Downloads/RFD4_pipeline_description.pdf`). Modules:
 `config` (tunable dials; composite is Brandon's), `topology` (islands → 103-mer layout), `geom`
-(Kabsch), `clash` (strict + §3.3 shadow; AOMclash fallback planned), `score` (4 metrics + composite),
+(Kabsch), `clash` (strict + §3.3 shadow + AOMclash rank-pool prefilter and predicted shadow clashes via `aomclash_model.pkl`), `score` (4 metrics + composite),
 `generate` (antigen+islands → RFD4 YAML spec; PDB→CIF via atomworks), `fold` (pluggable
 **structure-prediction step**; AF2/ColabFold now, AF3/Boltz later), `read` (RFD4 annotated-CIF + PDB
 readers), `timing` (per-stage wall-clock → GPU-hours per task type), `viewer` (per design: align the
@@ -140,12 +140,13 @@ budget** (over-generate → backbone pre-filter → fold exactly N) applies per 
 backbone pre-filter counts real Fab clashes, otherwise it uses the AOMclash accessibility term.
 
 **Scaffold-count budget (the user knob):** the submit UI asks for **N scaffolds** (`num_replicates` in
-the request manifest; default **32**, UI cap **128**). N is the number carried into the
-structure-prediction step — AF2, ~95% of run cost — *not* the number of RFD4 designs made. RFD4
+the request manifest; default **32**, UI cap **320** via `GenerationConfig.max_scaffolds`). N is the number carried into the
+structure-prediction step (AF2, roughly 95% of run cost), *not* the number of RFD4 designs made. RFD4
 generation is cheap, so backbone-clashing designs don't count against N: `campaign.run_campaign`
 over-generates in waves (`wave_size`) applying the backbone pre-filter, until N clash-free backbones
-exist or **128 RFD4 tries** are spent, then `select_scaffolds` hands AF2 exactly N — clash-free first,
-filled with the lowest-clash of the rest if fewer than N pass. So cost scales with N (AF2 runs), while
+exist or `max_generation_tries` (`1024` in pilot; `1000` in `V7_RA`, `300` in `V7_AOM`) is spent, then
+`select_scaffolds` hands AF2 only clash-passing backbones up to N (never padding with clashing designs
+if fewer than N pass within the try cap). So cost scales with N (AF2 runs), while
 clash-filtering is free. `campaign.json` records `target_scaffolds` / `n_generated` /
 `n_passed_prefilter` / `n_scored`; the two helpers are pure and unit-tested (`tests/test_rfd4_budget.py`).
 
@@ -204,22 +205,21 @@ pipeline (`scripts/`, `episcaf_pipeline/`) is separate research code, not the we
 
 In-flight this round (engine done where noted; wiring outward):
 - **Scaffold-count knob — DONE**: both submit pages (`scaffold.html`, `growpatch_tool.html`) show a
-  **Number of scaffolds** input (default 32, max 128) in the pilot box; it posts as `num_scaffolds` and
+  **Number of scaffolds** input (default 32, max 320) in the pilot box; it posts as `num_scaffolds` and
   rides the request manifest as `num_replicates`, which the engine's `target_scaffolds`/budget routine
   consumes. Tested (`tests/test_rfd4_budget.py`).
-- **AF2-fold parallelization / the controller — BUILT (`mode="slurm"`), pending a live cluster run.**
+- **AF2-fold parallelization / the controller — VALIDATED on Gemini (`mode="slurm"`, 8UDZ canary, 2026-12-03: 300/300 scored, 34 pass, 0 timeouts, published to My runs).**
   The CPU controller (`handoff_rfd4_controller.sbatch`) folds each round as a gpu:1 **SLURM array**
   (`rfd4/slurm.py` submits `--array`, `rfd4/fold_task.py` folds one chunk of designs per task), gathers
   + scores on the controller. Replaces the single-node in-job folding (`fold_workers`, still the
   `mode="inprocess"` fallback) with cross-cluster backfill. Unit-tested without a cluster
   (`tests/test_rfd4_slurm.py`, `test_rfd4_fold_task.py`, slurm-mode case in `test_rfd4_round_loop.py`).
-  **Remaining:** validate end-to-end on Gemini; `fold_chunk_size` tuned to per-fold time; MSA locality
-  check (if the public server, add a precompute pre-stage). Memory `af2-parallelization-plan`,
+  **Note:** `worker.scrontab` is currently paused until the Slurm `used_submit_jobs` requeue bug (`OPERATIONS.md` §8) is fixed. Memory `af2-parallelization-plan`,
   `rfd4-controller-redesign`; design note `docs/RFD4_CONTROLLER_REDESIGN.md`.
-- **Step-aware status UX — DONE (pending a cluster run to watch it)**: the campaign emits progress
+- **Step-aware status UX — VALIDATED on Gemini (8UDZ canary, 2026-12-03):** the campaign emits progress
   ("generating scaffolds" → "predicting structures k/N") via a `progress` callback; `handoff_rfd4_job`
   writes it to `inbox/progress.json`; the worker surfaces it as the My-runs stage while the job runs.
-  results.html already renders `run.stage`. Engine + worker compile-clean; validate on a live run.
+  results.html already renders `run.stage`. Engine + worker compile-clean; verified on live run.
 - **Per-design viewer — DONE** (`rfd4/viewer.py` emits `viewer/` into designs.zip; `docs/designview.js`
   docked 3Dmol panel wired into results.html on row-click). Verified on the benchmark: epitope RMSD
   reproduces the CSV exactly, Fab auto-detected (L+H). Memory `results-viewer-plan`.

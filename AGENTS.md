@@ -37,3 +37,17 @@ The four rules that catch people out:
   lacking eukaryotic glycosylation machinery and ER disulfide isomerases. Prospective
   conformational mAb targets must avoid required glycans or disulfide-locked loops and be
   confirmed WB-negative (denaturing/reducing Western blot negative, native-positive).
+- **DP4 binding model and composite score (`results/dp4_ml/dp4_ml_findings.tex`, `scripts/binding_v1b_heldout.py`):**
+  refitting logistic regression on the 4 static design metrics barely moves grouped-CV ROC-AUC
+  (`0.741` vs `0.733` for the hand-set composite), and tree interactions hurt out-of-fold (`0.846`
+  depth-1 additive stumps vs `0.822` to `0.783` deeper trees). The lift to `~0.83` comes from
+  native epitope secondary structure and bound-state crystal rigidity (`epi_bfac_z`, holo GNM),
+  whereas static apo GNM shows no separation (`p = 0.76`) and the composite loses signal on loopy
+  epitopes (`r = +0.03` vs `+0.23` helical). Always compute paired CIs clustered at the
+  independent epitope level (`n = 56`), never across repeated CV folds.
+- **RFD4 v7 partial diffusion and `V7.AOM` clash scaling (`episcaf_service/rfd4/config.py`, synced to `AltinLab/epitope-universe` `d8c0594`):**
+  noise fraction `0.3` produced `0/3,219` children clearing `0.3 A` CA-RMSD deduplication (use
+  `0.5` and `0.8` only). Under `V7.AOM`, `aomclash_model.pkl` has systematic per-epitope level
+  shifts (pre-filter by within-epitope `1.3x` rank pool, never a fixed cutoff), and its
+  expectation-fitted soft clash gate `(3.4, 0.4)` caps AOM composite scores at `2.554`, requiring
+  a `1.8` top-10 median stop instead of `2.6`.
