@@ -1,11 +1,16 @@
 # Binding model v1 — findings
 
-> **UPDATE 2026-11-13: v1b ADOPTED as the shipped model.** A held-out, paired, grouped-by-epitope
-> comparison (`scripts/binding_v1b_heldout.py`, 40×5 folds) had the clean-static set
-> (`epi_coulomb + frame_ratio + ag_near15`) beat the bound-state dynamics block by **+0.013 ROC-AUC,
-> 95% CI [+0.008, +0.018]** — reliably better out-of-sample, not just non-inferior, and causally
-> cleaner (nothing downstream of binding). `BindingModel` now defaults to `CLEAN_STATIC_FEATURES`;
-> `binding_model_v1.pkl` re-fit on it. The analysis below (which recommended v1b pending this check)
+> **CORRECTION 2026-12-14 (statistical uncertainty on the 2026-11-13 `v1b` check):** The earlier
+> `scripts/binding_v1b_heldout.py` run computed its 95% CI (`[+0.008, +0.018]`) by dividing the
+> standard deviation across `40 x 5 = 200` repeated CV folds by `sqrt(200)`, which understated the
+> standard error across correlated splits of the same 56 epitopes. Re-running with an epitope-clustered
+> out-of-fold bootstrap (`n = 56` epitopes, 2,000 resamples) gives OOF ROC-AUC `0.832` (`v1b`) vs.
+> `0.825` (`v1`), paired difference **`+0.0076` (`SE = 0.0218`, 95% CI `[-0.0414, +0.0465]`)**
+> (Nadeau-Bengio corrected repeated-CV cross-check: `+0.0129`, `SE = 0.0195`, 95% CI
+> `[-0.0255, +0.0513]`, `v1b >= v1` in `62%` of folds). At `n = 56` epitopes the cluster CI is too wide
+> to clear a formal `-0.01` non-inferiority margin statistically, so `v1` and `v1b` are tied within
+> epitope-level sampling noise; `BindingModel` stays on `CLEAN_STATIC_FEATURES` (`v1b`) because it drops
+> bound-state holo dynamics features without losing point accuracy. The initial 2026-11-13 analysis below
 > stands as the record.
 
 The shippable interpretable binding-model scorer, and the Tier-1 new-feature keep test from

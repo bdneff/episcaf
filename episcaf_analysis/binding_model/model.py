@@ -48,10 +48,11 @@ def _pipeline(C=1.0):
 
 @dataclass
 class BindingModel:
-    # v1b (adopted 2026-11-13): the clean-static feature set. A held-out, paired, grouped-by-epitope
-    # comparison (scripts/binding_v1b_heldout.py) had v1b beat the bound-state dynamics block by
-    # +0.013 ROC-AUC, 95% CI [+0.008,+0.018] -- reliably better out-of-sample AND causally cleaner
-    # (nothing downstream of binding). Use D.BASELINE_FEATURES to get the old dynamics-block v1.
+    # v1b (adopted 2026-11-13, CI updated 2026-12-14): the clean-static feature set. In paired
+    # grouped-by-epitope CV (scripts/binding_v1b_heldout.py, n=56 epitopes), v1b matches or slightly
+    # leads v1 on pooled OOF ROC-AUC (0.832 vs 0.825; cluster-bootstrap diff +0.0076, 95% CI
+    # [-0.0414, +0.0465]) while avoiding holo bound-state dynamics features on prospective apo targets.
+    # Use D.BASELINE_FEATURES to get the dynamics-block v1.
     features: list = field(default_factory=lambda: list(D.CLEAN_STATIC_FEATURES))
     C: float = 1.0
     pipeline: Pipeline = None
