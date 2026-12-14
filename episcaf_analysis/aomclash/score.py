@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import os
 import re
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -34,6 +35,7 @@ from . import features as F
 
 _RES_RE = re.compile(r"^([A-Za-z0-9]+):(-?\d+)(?:-(-?\d+))?$")
 DEFAULT_MAP = os.path.join(os.path.dirname(__file__), "aom_map.pkl")
+DEFAULT_MODEL = os.path.join(os.path.dirname(__file__), "aomclash_model.pkl")
 
 
 def parse_epitope(spec):
@@ -104,28 +106,66 @@ class Target:
     P2: np.ndarray
     target_feats: dict
     n_complexes: int
+    model: object = None
+    feature_names: tuple = ()
+    canonical: bool = False
 
 
-def build_target(antigen, epitope, map_path=DEFAULT_MAP, exclude_key=None, exclude_pdb=None):
-    """Frame the epitope and load the occupancy map (port of aom_features.target_context).
+def infer_scaffold_segments(epi_pos, isl, n_residues: int) -> list[int]:
+    """Infer non-epitope scaffold segment lengths along a 1-based design chain from ordered `epi_pos`."""
+    lengths = [b - a + 1 for _, a, b in isl]
+    if not lengths or sum(lengths) != len(epi_pos) or n_residues <= 0:
+        return [max(1, n_residues - len(epi_pos))]
+    intervals = []
+    idx = 0
+    for span in lengths:
+        grp = epi_pos[idx:idx + span]
+        intervals.append((min(grp), max(grp)))
+        idx += span
+    intervals.sort(key=lambda pair: pair[0])
+    segs = [max(0, intervals[0][0] - 1)]
+    for prev, cur in zip(intervals, intervals[1:]):
+        segs.append(max(0, cur[0] - prev[1] - 1))
+    segs.append(max(0, n_residues - intervals[-1][1]))
+    return segs
+
+
+def _load_artifact(map_path):
+    with warnings.catch_warnings():
+        try:
+            from sklearn.exceptions import InconsistentVersionWarning
+            warnings.simplefilter("ignore", InconsistentVersionWarning)
+        except ImportError:
+            pass
+        return aom_map.load_map(map_path)
+
+
+def build_target(antigen, epitope, map_path=DEFAULT_MAP, exclude_key=None, exclude_pdb=None,
+                 ag_chains=None):
+    """Frame the epitope and load the occupancy map (or trained model artifact).
 
     `antigen` is a PDB path or already-read atoms [(name, chain, resid, x, y, z)]; `epitope` is a spec
-    string or [(chain, a, b)]. Antibody chains in the antigen file are ignored (only epitope chains are
-    used for the frame and the clash KD-tree). Returns a Target, or None if the epitope cannot be framed.
+    string or [(chain, a, b)]. `ag_chains` lists additional antigen chains to include alongside the
+    epitope chains; antibody chains in the antigen file are ignored. Returns a Target, or None if the
+    epitope cannot be framed.
     """
     atoms = F.read_atoms(antigen) if isinstance(antigen, str) else list(antigen)
     isl = parse_epitope(epitope) if isinstance(epitope, str) else list(epitope)
     ep_chains = {c for c, _, _ in isl}
+    ag_set = ep_chains | set(ag_chains or ())
+
+    art = _load_artifact(map_path)
+    canonical = bool(art.get("canonical", False))
 
     ca = [(c, s, np.array(xyz)) for n, c, s, *xyz in atoms if n == "CA"]
     epi_ca = np.array([p for c, s, p in ca for ch, a, b in isl if c == ch and a <= s <= b])
     if len(epi_ca) < 5:
         return None
-    ag_ca = np.array([p for c, s, p in ca if c in ep_chains])
-    ag_atoms = np.array([xyz for _, c, _, *xyz in atoms if c in ep_chains], dtype=float)
+    ag_ca = np.array([p for c, s, p in ca if c in ag_set])
+    ag_atoms = np.array([xyz for _, c, _, *xyz in atoms if c in ag_set], dtype=float)
     n_isl = len(isl)
 
-    tf = F.target_features(epi_ca, ag_ca, ag_atoms, n_isl)
+    tf = F.target_features(epi_ca, ag_ca, ag_atoms, n_isl, canonical=canonical)
     if tf is None:
         return None
     o, Rf, ag_tree, epi_L, target_feats = tf
@@ -137,10 +177,13 @@ def build_target(antigen, epitope, map_path=DEFAULT_MAP, exclude_key=None, exclu
     except KeyError:
         return None
 
-    field, n = aom_map.mean_field(aom_map.load_map(map_path), exclude_key, exclude_pdb)
+    field, n = aom_map.mean_field(art, exclude_key, exclude_pdb)
     P1, P2 = aom_map.smoothed_maps(field)
     return Target(isl=isl, ref=ref, o=o, Rf=Rf, ag_tree=ag_tree, epi_L=epi_L,
-                  P1=P1, P2=P2, target_feats=target_feats, n_complexes=n)
+                  P1=P1, P2=P2, target_feats=target_feats, n_complexes=n,
+                  model=art.get("model"),
+                  feature_names=tuple(art.get("feature_names") or ()),
+                  canonical=canonical)
 
 
 def score_design(target, design, epi_pos, segs=()):
@@ -148,12 +191,16 @@ def score_design(target, design, epi_pos, segs=()):
 
     `design` is a PDB path or read atoms; its epitope must be chain 'A' at residue ids `epi_pos`
     (native-epitope order). Returns the feature dict, or None if the design lacks the epitope backbone
-    or any scaffold atoms. `s_p1_free` is the shipped clash score.
+    or any scaffold atoms. `s_p1_free` is the carved-occupancy sum.
     """
     atoms = F.read_atoms(design) if isinstance(design, str) else list(design)
-    segs = list(segs) or [1]      # segs drive only the seg_* shape features; s_p1_free is independent,
-                                  # so a placeholder is fine when the caller only wants the clash score
-    feat = F.design_feats(atoms, list(epi_pos), segs, target.ref, target.o, target.Rf,
+    epi_pos = list(epi_pos)
+    if not segs:
+        n_res = len({s for _, c, s, *_ in atoms if c == "A"})
+        segs = infer_scaffold_segments(epi_pos, target.isl, n_res)
+    else:
+        segs = list(segs)
+    feat = F.design_feats(atoms, epi_pos, segs, target.ref, target.o, target.Rf,
                           target.ag_tree, target.epi_L, target.P1, target.P2)
     if feat is None:
         return None
@@ -161,6 +208,24 @@ def score_design(target, design, epi_pos, segs=()):
 
 
 def aomclash_score(target, design, epi_pos, segs=()):
-    """Just the shipped clash score `s_p1_free` for a design (None if it cannot be scored)."""
+    """Just the carved-occupancy sum `s_p1_free` for a design (None if it cannot be scored)."""
     feat = score_design(target, design, epi_pos, segs)
     return None if feat is None else float(feat["s_p1_free"])
+
+
+def aomclash_predict(target, design, epi_pos, segs=()):
+    """Predict shadow clash count via John's trained model; returns (estimate, s_p1_free)."""
+    feat = score_design(target, design, epi_pos, segs)
+    if feat is None:
+        return None, None
+    raw = float(feat["s_p1_free"])
+    if target.model is None or not target.feature_names:
+        raise ValueError("Target was built without a trained AOMclash model; pass map_path=DEFAULT_MODEL")
+    row = [[feat[c] for c in target.feature_names]]
+    try:
+        import pandas as pd
+        X = pd.DataFrame(row, columns=list(target.feature_names), dtype=float)
+    except ImportError:
+        X = np.array(row, dtype=float)
+    est = float(np.clip(np.expm1(target.model.predict(X)[0]), 0.0, None))
+    return est, raw

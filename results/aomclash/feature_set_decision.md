@@ -1,5 +1,7 @@
 # AOMclash: the shipped scorer (decision)
 
+> **2026-12-14 update (RFD4 / `V7.AOM` parity):** John Altin used his trained 111-feature canonical-frame model (`aomclash_model.pkl`, `AltinLab/epitope-universe @ 447924b`) to generate the DP5 library, and the `V7.AOM` soft clash gate `(3.4, 0.4)` is fit on that model's predicted shadow clash count rather than raw `s_p1_free`. We now vendor `episcaf_analysis/aomclash/aomclash_model.pkl` and use `aomclash_predict()` for all RFD4 / `V7.AOM` / no-antibody pilot runs (recording `aom_clashes` alongside raw `aom_s_p1_free`), while keeping `aom_map.pkl` and `s_p1_free` intact for legacy AF3 scripts (`scripts/aomclash_*.py`).
+
 **Settled 2026-11-13.** Code: `episcaf_analysis/aomclash/model.py`
 (`fit_prior` / `score_prior`), tested by `tests/test_aomclash_model.py`.
 

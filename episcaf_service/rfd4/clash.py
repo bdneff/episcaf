@@ -86,7 +86,7 @@ def mark_aom_rank_pool(scores: list[float], cap: int, pool_factor: float = 1.3) 
     keep_n = min(len(scores), math.ceil(pool_factor * cap))
     valid = [
         (float(s), idx) for idx, s in enumerate(scores)
-        if s is not None and not (isinstance(s, float) and math.isnan(s))
+        if s is not None and math.isfinite(float(s))
     ]
     valid.sort(key=lambda pair: (pair[0], pair[1]))
     for _, idx in valid[:keep_n]:

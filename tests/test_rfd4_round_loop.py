@@ -207,6 +207,174 @@ def test_v7_mixed_seeded_round_and_futility_stop():
             setattr(obj, name, orig)
 
 
+def test_no_antibody_pilot_uses_aom_prefilter_and_gold_composite():
+    """Pilot default (clash_method='antibody') with antibody_chains=() must still AOM prefilter
+    3x over-generated backbones, reject None scores, and score via aom_clashes (not raw s_p1_free)."""
+    from episcaf_analysis.aomclash import score as aom_mod
+    from episcaf_service.rfd4 import score as rfd4_score
+
+    gen = CFG.GenerationConfig(
+        designs_per_job=2, target_scaffolds=2, max_scaffolds=8,
+        max_generation_tries=6, round1_first_wave=None, round1_designs_per_job=6,
+        af2_cap_per_round=4, seeded_total_jobs=0, max_rounds=1,
+        use_reservoir=True, futility_after_round=None,
+    )
+    cfg = CFG.EngineConfig(
+        clash=CFG.ClashConfig(clash_method="antibody", aom_clash_filter_pool=1.3),
+        composite=CFG.CompositeConfig(stop_top10_median=None, success_designs=None),
+        generation=gen,
+    )
+    monkey = []
+    predictor = _install_fakes(monkey)
+
+    def rich_cif(path):
+        atoms = (
+            R.Atom(0, "CA", "C", "GLY", (0, 0, 0)),
+            R.Atom(1, "N", "N", "ALA", (9, 0, 0)),
+            R.Atom(1, "CA", "C", "ALA", (10, 0, 0)),
+            R.Atom(1, "C", "C", "ALA", (11, 0, 0)),
+            R.Atom(1, "O", "O", "ALA", (11, 1, 0)),
+            R.Atom(2, "N", "N", "LEU", (19, 0, 0)),
+            R.Atom(2, "CA", "C", "LEU", (20, 0, 0)),
+            R.Atom(2, "C", "C", "LEU", (21, 0, 0)),
+            R.Atom(2, "O", "O", "LEU", (21, 1, 0)),
+        )
+        d = R.RFD4Design(atoms=atoms, epitope_seq_ids=(1, 2), native_of={1: ("A", 10), 2: ("A", 11)})
+        d._k = int(Path(path).stem.split("_")[0])
+        return d
+
+    def rich_pdb(path):
+        return R.Structure(atoms=[
+            R.Atom(1, "CA", "C", "GLY", (0, 0, 0), "A"),
+            R.Atom(2, "CA", "C", "ALA", (10, 0, 0), "A"),
+            R.Atom(3, "CA", "C", "LEU", (20, 0, 0), "A"),
+            R.Atom(10, "CA", "C", "ALA", (10, 0, 0), "A"),
+            R.Atom(11, "CA", "C", "LEU", (20, 0, 0), "A"),
+        ])
+
+    # 6 generated backbones: distinct AOM predicted clashes + one None that must be excluded
+    bb_ests = [9.0, 0.2, 5.0, 0.5, None, 1.0]
+    bb_calls = []
+
+    def fake_predict(target, design, epi_pos, segs=()):
+        if isinstance(design, list):
+            idx = len(bb_calls)
+            bb_calls.append(idx)
+            est = bb_ests[idx]
+            if est is None:
+                raise RuntimeError("unscorable backbone")
+            return est, est * 40.0
+        # AF2 scoring: distinct raw s_p1_free (20.0) vs predicted clash estimate (0.5)
+        return 0.5, 20.0
+
+    for (obj, name, fn) in [
+        (C.viewer, "parse_pdb", lambda path: [{"chain": "A", "resi": 10, "elem": "C", "x": 10.0, "y": 0.0, "z": 0.0}]),
+        (C.read, "read_rfd4_cif", rich_cif),
+        (C.read, "read_pdb", rich_pdb),
+        (aom_mod, "build_target", lambda *a, **k: object()),
+        (aom_mod, "aomclash_predict", fake_predict),
+    ]:
+        monkey.append((obj, name, getattr(obj, name)))
+        setattr(obj, name, fn)
+
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "no_ab_run"
+            results = C.run_campaign("antigen.pdb", EPITOPE, str(out), predictor=predictor,
+                                     antibody_chains=(), cfg=cfg)
+            assert len(bb_calls) == 6, f"expected 3x first wave (6 backbones), got {len(bb_calls)}"
+            # ceil(1.3 * 2) = 3 kept from [9.0, 0.2, 5.0, 0.5, None, 1.0] -> {0.2, 0.5, 1.0}
+            assert len(results) == 2
+            assert {r.aom_clashes for r in results} == {0.5}
+            assert {r.aom_s_p1_free for r in results} == {20.0}
+            expected_comp = rfd4_score.composite(0.5, 0.3, 0.8, 3.0, cfg.composite, clash_method="aom")
+            wrong_raw_comp = rfd4_score.composite(20.0, 0.3, 0.8, 3.0, cfg.composite, clash_method="aom")
+            for r in results:
+                assert abs(r.composite - expected_comp) < 1e-9, (r.composite, expected_comp)
+                assert abs(r.composite - wrong_raw_comp) > 0.5
+            sel_rows = list(csv.DictReader((out / "af2_selection_R1.csv").open()))
+            assert all(float(row["backbone_aom"]) in (0.2, 0.5, 1.0) for row in sel_rows), sel_rows
+    finally:
+        for obj, name, orig in reversed(monkey):
+            setattr(obj, name, orig)
+
+
+def test_no_antibody_aom_failure_sets_composite_none():
+    """When AOM prediction fails on a no-antibody design, composite must be None (no silent 0-clash bonus)."""
+    import logging
+    from episcaf_analysis.aomclash import score as aom_mod
+
+    gen = CFG.GenerationConfig(
+        designs_per_job=2, target_scaffolds=2, max_scaffolds=4,
+        max_generation_tries=2, round1_first_wave=2, round1_designs_per_job=2,
+        seeded_total_jobs=0, max_rounds=1, use_reservoir=False, futility_after_round=None,
+    )
+    cfg = CFG.EngineConfig(
+        clash=CFG.ClashConfig(clash_method="aom"),
+        composite=CFG.CompositeConfig(stop_top10_median=None, success_designs=None),
+        generation=gen,
+    )
+    monkey = []
+    predictor = _install_fakes(monkey)
+
+    def fail_predict(*a, **k):
+        raise RuntimeError("aom boom")
+
+    for (obj, name, fn) in [
+        (C.viewer, "parse_pdb", lambda path: [{"chain": "A", "resi": 10, "elem": "C", "x": 10.0, "y": 0.0, "z": 0.0}]),
+        (aom_mod, "build_target", lambda *a, **k: None),
+        (aom_mod, "aomclash_predict", fail_predict),
+    ]:
+        monkey.append((obj, name, getattr(obj, name)))
+        setattr(obj, name, fn)
+
+    records = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record):
+            records.append(record.getMessage())
+
+    handler = _Capture()
+    C.logger.addHandler(handler)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "fail_aom"
+            results = C.run_campaign("antigen.pdb", EPITOPE, str(out), predictor=predictor,
+                                     antibody_chains=(), cfg=cfg)
+            assert results == [] or all(r.composite is None for r in results), results
+            # Check direct failure during AF2 scoring as well
+            aom_mod.build_target = lambda *a, **k: object()
+            def two_res_cif(path):
+                d_cif = R.RFD4Design(
+                    atoms=(R.Atom(1, "CA", "C", "ALA", (0, 0, 0)), R.Atom(2, "CA", "C", "LEU", (10, 0, 0))),
+                    epitope_seq_ids=(1, 2), native_of={1: ("A", 10), 2: ("A", 11)},
+                )
+                d_cif._k = int(Path(path).stem.split("_")[0])
+                return d_cif
+            C.read.read_rfd4_cif = two_res_cif
+            C.read.read_pdb = lambda path: R.Structure(atoms=[
+                R.Atom(1, "CA", "C", "ALA", (0, 0, 0), "A"),
+                R.Atom(2, "CA", "C", "LEU", (10, 0, 0), "A"),
+            ])
+            # mark_aom_rank_pool won't select None backbones, so force backbone_aom via one passing mock
+            calls = {"n": 0}
+            def bb_ok_af2_fail(target, design, epi_pos, segs=()):
+                calls["n"] += 1
+                if isinstance(design, list):
+                    return 0.5, 1.0
+                raise RuntimeError("af2 aom crash")
+            aom_mod.aomclash_predict = bb_ok_af2_fail
+            results2 = C.run_campaign("antigen.pdb", EPITOPE, str(Path(d) / "fail_af2_aom"),
+                                      predictor=predictor, antibody_chains=(), cfg=cfg)
+            assert len(results2) == 2
+            assert all(r.composite is None and r.aom_clashes is None for r in results2), results2
+            assert any("AOMclash prediction failed" in m for m in records), records
+    finally:
+        C.logger.removeHandler(handler)
+        for obj, name, orig in reversed(monkey):
+            setattr(obj, name, orig)
+
+
 def main():
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     for t in tests:

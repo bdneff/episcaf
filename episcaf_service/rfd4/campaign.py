@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 import math
 import random
 import subprocess
@@ -31,6 +32,8 @@ import numpy as np
 
 from episcaf_service.rfd4 import clash, fold, generate, geom, read, rounds, score, slurm, timing, topology, viewer
 from episcaf_service.rfd4.config import DEFAULT, EngineConfig, get_preset
+
+logger = logging.getLogger(__name__)
 
 
 def epitope_native_residues(epitope) -> list:
@@ -61,7 +64,8 @@ class DesignResult:
     composite: float
     backbone_clashes: int
     model_pdb: str
-    aom_s_p1_free: float = None     # no-antibody accessibility (AOMclash); None when an antibody is used
+    aom_clashes: float | None = None   # predicted shadow clashes (AOMclash); None when an antibody is used
+    aom_s_p1_free: float | None = None # raw AOMclash occupancy sum; None when an antibody is used
     # --- lineage (John Appendix A final_results.csv + §2.3) ---
     round: int = 1                  # round that produced this design (1 = de-novo; >1 = seeded)
     job_type: str = "denovo"        # "denovo" | "partial" (partial-diffusion child)
@@ -178,8 +182,8 @@ def evaluate_design(design: read.RFD4Design, native: read.Structure, af2_struct:
 
 
 _CSV_COLS = ["design_id", "sequence", "epitope_rmsd", "overall_rmsd", "overall_pae",
-             "af_clashes", "af_clashes_strict", "composite", "backbone_clashes", "aom_s_p1_free",
-             "round", "job_type", "parent_id", "partial_t"]
+             "af_clashes", "af_clashes_strict", "composite", "backbone_clashes",
+             "aom_clashes", "aom_s_p1_free", "round", "job_type", "parent_id", "partial_t"]
 
 
 def write_results(out_dir: Path, results: list[DesignResult]):
@@ -234,7 +238,10 @@ def select_scaffolds(pool: list[Candidate], target_n: int) -> list[Candidate]:
     over-generation (`max_generation_tries`) is what keeps enough passers available. Returns fewer than
     N — possibly 0 — when fewer than N cleared the backbone gate."""
     passers = [c for c in pool if c.passes]
-    return sorted(passers, key=lambda c: c.backbone_clashes)[:target_n]
+    return sorted(
+        passers,
+        key=lambda c: c.backbone_aom if c.backbone_aom is not None else float(c.backbone_clashes),
+    )[:target_n]
 
 
 def select_random_survivors(
@@ -300,12 +307,30 @@ def _write_selection(out_dir, round_idx, selected):
     path = Path(out_dir) / f"af2_selection_R{round_idx}.csv"
     with path.open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=["design_id", "round", "job_type", "parent_id",
-                                           "partial_t", "backbone_clashes", "passed_prefilter"])
+                                           "partial_t", "backbone_clashes", "backbone_aom",
+                                           "passed_prefilter"])
         w.writeheader()
         for c in selected:
             w.writerow({"design_id": c.design_id, "round": c.round, "job_type": c.job_type,
                         "parent_id": c.parent_id, "partial_t": c.partial_t,
-                        "backbone_clashes": c.backbone_clashes, "passed_prefilter": c.passes})
+                        "backbone_clashes": c.backbone_clashes, "backbone_aom": c.backbone_aom,
+                        "passed_prefilter": c.passes})
+
+
+def _af2_epitope_positions(design: read.RFD4Design, af2_struct: read.Structure,
+                           epitope_native: list, af2_chain: str = "A") -> list[int]:
+    """Map `epitope_native` residues to AF2 chain residue ids in native-epitope order."""
+    remap = _src_to_native(design, epitope_native)
+    af2_resnums = sorted({a.seq_id for a in af2_struct.atoms if a.chain == af2_chain})
+    ordinal = {sid: i for i, sid in enumerate(design.seq_ids)}
+    nat_to_af2 = {}
+    for s in design.epitope_seq_ids:
+        if s in design.native_of and s in ordinal:
+            _ch, src_rn = design.native_of[s]
+            idx = ordinal[s]
+            if src_rn in remap and idx < len(af2_resnums):
+                nat_to_af2[remap[src_rn]] = af2_resnums[idx]
+    return [nat_to_af2[nr] for nr in epitope_native if nr in nat_to_af2]
 
 
 def _round_summary_row(round_idx, job_type, pool, round_results, cfg):
@@ -415,12 +440,18 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
         antibody_chains = tuple(viewer.detect_antibody_chains(nat_atoms, antigen_chains, epi_heavy))
 
     # No-antibody accessibility (AOMclash): build target when no Fab is present OR when clash_method=="aom".
+    use_aom = (cfg.clash.clash_method == "aom") or (not antibody_chains)
     aom_mod = aom_target = None
-    if not antibody_chains or cfg.clash.clash_method == "aom":
+    if use_aom:
+        ag_chains = sorted({a.chain for a in native.atoms} - set(antibody_chains or ()))
         try:
             from episcaf_analysis.aomclash import score as aom_mod  # noqa: PLC0415
-            aom_target = aom_mod.build_target(native_path or antigen_path, epitope)
-        except Exception:
+            aom_target = aom_mod.build_target(native_path or antigen_path, epitope,
+                                              map_path=aom_mod.DEFAULT_MODEL, ag_chains=ag_chains)
+            if aom_target is None:
+                logger.warning("AOMclash target could not be framed for %s (%s)", antigen_path, epitope)
+        except Exception as exc:
+            logger.warning("AOMclash target build failed for %s (%s): %s", antigen_path, epitope, exc)
             aom_mod = aom_target = None
 
     # Feed RFD4 ONLY the epitope residues whenever the structure carries anything beyond the epitope's
@@ -480,8 +511,10 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
                 for a in design.atoms
                 if a.seq_id in ordinal and a.element.upper() != "H"
             ]
-            return aom_mod.aomclash_score(aom_target, atoms_list, epi_pos)
-        except Exception:
+            est, _raw = aom_mod.aomclash_predict(aom_target, atoms_list, epi_pos)
+            return est
+        except Exception as exc:
+            logger.warning("AOMclash backbone prediction failed: %s", exc)
             return None
 
     def _ingest(cif_paths, round_idx, job_type, parents=None, noise=None) -> list[Candidate]:
@@ -494,10 +527,10 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
             counter["n"] += 1
             cif_of[did] = str(cif)
             with rec.stage("backbone_prefilter", did):
-                if cfg.clash.clash_method == "aom":
+                if use_aom:
                     bb_aom = _backbone_aom_score(design)
                     bb_clash = 0
-                    passes_pre = True
+                    passes_pre = False
                 else:
                     bb_aom = None
                     bb_clash = backbone_prefilter_clashes(design, native, antibody_chains, epitope_native, cfg)
@@ -539,26 +572,36 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
         with view_lock:
             cfg_v = viewer.write_viewer_files(out, did, native_path or antigen_path, fold.model_pdb,
                                               epitope, antibody_chains or None)
-        aom = None
-        if aom_target is not None and cfg_v is not None:   # no-antibody accessibility for this design
-            try:
+        aom_est = aom_raw = None
+        if use_aom:
+            epi_pos = _af2_epitope_positions(design, af2_struct, epitope_native)
+            if not epi_pos and cfg_v is not None:
                 epi_pos = cfg_v.get("epitopeScaffoldOrdered") or cfg_v["epitopeScaffold"]
-                s = aom_mod.aomclash_score(aom_target, fold.model_pdb, epi_pos)
-                aom = round(float(s), 4) if s is not None else None
-            except Exception:
-                aom = None
-        if aom is not None:
-            # No antibody (or V7.AOM) -> put the AOMclash score in place of the clash count in the
-            # composite with the §3.5 soft gate (3.4, 0.4). af_clashes stays the antibody count.
-            m = {**m, "composite": score.composite(aom, m["epitope_rmsd"], m["overall_rmsd"],
-                                                   m["overall_pae"], cfg.composite, clash_method="aom")}
+            if aom_target is not None and epi_pos:
+                try:
+                    est, raw = aom_mod.aomclash_predict(aom_target, fold.model_pdb, epi_pos)
+                    aom_est = round(float(est), 4) if est is not None else None
+                    aom_raw = round(float(raw), 4) if raw is not None else None
+                except Exception as exc:
+                    logger.warning("AOMclash prediction failed for %s: %s", did, exc)
+                    aom_est = aom_raw = None
+            else:
+                logger.warning("AOMclash scoring skipped for %s (target=%s, epi_pos=%s)",
+                               did, aom_target is not None, bool(epi_pos))
+            if aom_est is not None:
+                # No antibody (or V7.AOM) -> put the predicted shadow clash count into the composite
+                # with the §3.5 soft gate (3.4, 0.4). af_clashes stays the antibody count.
+                m = {**m, "composite": score.composite(aom_est, m["epitope_rmsd"], m["overall_rmsd"],
+                                                       m["overall_pae"], cfg.composite, clash_method="aom")}
+            else:
+                m = {**m, "composite": None}
         with prog_lock:
             prog["folded"] += 1
             _p(f"predicting structures {prog['folded']}")
         return DesignResult(design_id=did, sequence=design.sequence, backbone_clashes=bb_clash,
-                            model_pdb=fold.model_pdb, aom_s_p1_free=aom, round=cand.round,
-                            job_type=cand.job_type, parent_id=cand.parent_id, partial_t=cand.partial_t,
-                            ca=ca, **m)
+                            model_pdb=fold.model_pdb, aom_clashes=aom_est, aom_s_p1_free=aom_raw,
+                            round=cand.round, job_type=cand.job_type, parent_id=cand.parent_id,
+                            partial_t=cand.partial_t, ca=ca, **m)
 
     def _fold_score(cand: Candidate, gpu=None) -> DesignResult:
         return _score_one(cand, _fold_one(cand, gpu))
@@ -629,7 +672,12 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
     wave = 0
     r1_job_size = (gen.round1_designs_per_job if max_tries >= gen.round1_designs_per_job
                    else gen.designs_per_job)
-    first_wave = min(gen.round1_first_wave or target_n, max_tries)
+    if gen.round1_first_wave is not None:
+        first_wave = min(gen.round1_first_wave, max_tries)
+    elif use_aom:
+        first_wave = min(max(3 * target_n, gen.designs_per_job), max_tries)
+    else:
+        first_wave = min(target_n, max_tries)
     while True:
         if wave == 0:
             batch = first_wave
@@ -643,8 +691,8 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
         with rec.stage("generation", wave=wave, n_requested=batch):
             _run_generation(argv, f"round 1 wave {wave}")
         pool += _ingest(sorted(wave_out.glob("inference_samples/*/*_generated.cif")), 1, "denovo")
-        if cfg.clash.clash_method == "aom":
-            scores = [c.backbone_aom if c.backbone_aom is not None else float(c.backbone_clashes) for c in pool]
+        if use_aom:
+            scores = [c.backbone_aom for c in pool]
             for c, ok in zip(pool, clash.mark_aom_rank_pool(scores, target_n, cfg.clash.aom_clash_filter_pool)):
                 c.passes = ok
             if sum(1 for c in pool if c.passes) >= target_n or counter["n"] >= max_tries:
@@ -698,13 +746,13 @@ def run_campaign(antigen_path: str, epitope: str, out_dir: str, *, predictor, na
                 round_idx, "denovo",
             )
 
-        if cfg.clash.clash_method == "aom":
-            c_scores = [c.backbone_aom if c.backbone_aom is not None else float(c.backbone_clashes) for c in children]
+        if use_aom:
+            c_scores = [c.backbone_aom for c in children]
             for c, ok in zip(children, clash.mark_aom_rank_pool(
                 c_scores, gen.af2_children_max_per_round, cfg.clash.aom_clash_filter_pool
             )):
                 c.passes = ok
-            d_scores = [c.backbone_aom if c.backbone_aom is not None else float(c.backbone_clashes) for c in fresh_denovo]
+            d_scores = [c.backbone_aom for c in fresh_denovo]
             for c, ok in zip(fresh_denovo, clash.mark_aom_rank_pool(
                 d_scores, gen.af2_denovo_max_per_round, cfg.clash.aom_clash_filter_pool
             )):

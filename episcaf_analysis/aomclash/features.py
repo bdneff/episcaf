@@ -35,12 +35,13 @@ ZB = [-1e9, -4, 0, 4, 8, 14, 22, 1e9]
 CYL_R, CYL_H, CYL_OFF, CYL_CARVE = 16.0, 40.0, -4.0, 1.0
 
 
-def frame_from(ca, ag_ca):
+def frame_from(ca, ag_ca, canonical=False):
     """Epitope frame (port of aom_build.frame_from). Returns (origin, R, ratio); R rows are x, y, z.
 
     origin = epitope-CA centroid; z = outward normal (origin minus the centroid of antigen CA within
-    25 A); x = epitope main axis in the plane perpendicular to z; y = z cross x. Returns None if the
-    local antigen context has fewer than 20 CA atoms.
+    25 A); x = epitope main axis in the plane perpendicular to z; y = z cross x. When canonical=True,
+    orients x along the epitope residue order (matching aom_build.py --canonical-frame). Returns None
+    if the local antigen context has fewer than 20 CA atoms.
     """
     o = ca.mean(0)
     near = ag_ca[np.linalg.norm(ag_ca - o, axis=1) < 25.0]
@@ -54,6 +55,15 @@ def frame_from(ca, ag_ca):
     x = v[:, 2]
     x = x - (x @ n) * n
     x /= np.linalg.norm(x)
+    if canonical:
+        t = d @ x
+        r = np.arange(len(t), dtype=float)
+        r -= r.mean()
+        s = float(r @ (t - t.mean()))
+        if s == 0.0:
+            s = float(((t - t.mean()) ** 3).sum())
+        if s < 0:
+            x = -x
     y = np.cross(n, x)
     return o, np.stack([x, y, n], 0), w[2] / max(w[1], 1e-6)
 
@@ -152,7 +162,7 @@ def read_atoms(path):
     return read_cif_atoms(path) if ext in (".cif", ".mmcif") else read_pdb_atoms(path)
 
 
-def target_features(epi_ca, ag_ca, ag_atoms, n_isl):
+def target_features(epi_ca, ag_ca, ag_atoms, n_isl, canonical=False):
     """Per-target geometry: the epitope frame, its KD-tree, and the `target_feats` block.
 
     Port of the geometry portion of aom_features.one_target (the campaign I/O is lifted out). Inputs are
@@ -163,7 +173,7 @@ def target_features(epi_ca, ag_ca, ag_atoms, n_isl):
       n_isl    -- number of epitope islands
     Returns (o, Rf, ag_tree, epi_L, target_feats) or None if the frame is undefined (<20 local CA).
     """
-    fr = frame_from(epi_ca, ag_ca)
+    fr = frame_from(epi_ca, ag_ca, canonical=canonical)
     if fr is None:
         return None
     o, Rf, ratio = fr

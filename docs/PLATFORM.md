@@ -21,7 +21,7 @@ worker that polls the request bucket.
 | Avenue | Page | How the epitope is chosen | Clash scoring |
 |---|---|---|---|
 | **Find antibody contacts** | `scaffold.html` | Upload a complex → auto-detect antibody (`/inspect`) **or** mark antibody chains/residues manually → residues within the contact cutoff (4 Å) become the epitope (computed in-browser) | real Fab clash count (strict + §3.3 shadow), against the declared or auto-detected antibody |
-| **Find candidate regions** | `growpatch_tool.html` | Upload a lone antigen → growPatch enumerates candidate surface patches (optionally DiscoTope-ranked) → pick regions | no antibody → **AOMclash** accessibility term (`aom_s_p1_free`), live in the composite |
+| **Find candidate regions** | `growpatch_tool.html` | Upload a lone antigen → growPatch enumerates candidate surface patches (optionally DiscoTope-ranked) → pick regions | no antibody → **AOMclash** predicted shadow clash count (`aom_clashes` via John's trained `aomclash_model.pkl`, plus raw `aom_s_p1_free`), live in the backbone rank-pool prefilter and composite |
 
 Both build an epitope islands string (e.g. `A:205-216;A:278-292`) and submit it to the **same RFD4
 engine**: RFD4-Proteina → clash pre-filter → AF2 (ColabFold) → composite → ranked CSV + design PDBs.
@@ -236,13 +236,7 @@ New, from John's updated spec (commit 9a38b52, §1.1/§1.4):
   `tests/test_rfd4_compact.py`.
 
 Carried:
-- **AOMclash no-antibody term — DONE**: when no Fab is detected, the campaign reads the vendored
-  occupancy map (`episcaf_analysis/aomclash`, numpy/scipy + `aom_map.pkl`, ~3 ms/design) and computes
-  `aom_s_p1_free` per design (lower = more accessible); it **replaces the clash count in the composite**
-  (same 0.45 weight, John §3.5), so lone-antigen designs are ranked by accessibility (aom 0.26→comp 1.02,
-  146→0.37). Surfaced as a results column. Remaining: the real AOM occupancy shells in the viewer mesh
-  (currently a sphere). A future calibration (isotonic s_p1_free→clash-count) could put it on a count
-  scale, but the raw score ranks identically (monotone).
+- **AOMclash no-antibody term — DONE**: when no Fab is detected (or `--scale v7aom`), the campaign uses John Altin's trained canonical-frame model (`episcaf_analysis/aomclash/aomclash_model.pkl`) to pre-filter RFD4 backbones by rank pool (`mark_aom_rank_pool`, 3x first wave when `round1_first_wave` is unset, rejecting unscored `None` backbones) and predict AF2 shadow clash counts (`aom_clashes`, alongside raw `aom_s_p1_free`). `aom_clashes` enters the composite with the §3.5 soft gate (`(3.4, 0.4)`); if AOM scoring fails, `composite` is set to `None` with a warning rather than silently keeping a zero-clash bonus. Remaining: the real AOM occupancy shells in the viewer mesh (currently a sphere).
 - Phase 3: seeded partial-diffusion rounds. **Round loop DONE + CPU-tested** (`rfd4/campaign.run_campaign`
   drives round 1 de-novo → seed/stop/dedupe via `rfd4/rounds.py` → mixed seeded rounds of partial-diffusion
   children at noise `0.5/0.8` plus fresh de-novo and reservoir fill, stopping on `top-10 median` (`2.6` for
