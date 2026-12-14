@@ -1,0 +1,188 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=0.80in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage[labelfont=bf,font=small,skip=6pt]{caption}
+\usepackage{parskip}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5.5pt}
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.80}
+
+\title{\textbf{EpiScaf Designed Libraries}\\[4pt]
+\large In-Silico Catalog Across DP3, DP4, and DP5 (1,014 RFD4 v7 Campaigns)}
+\author{}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\vspace{-18pt}
+
+\section{Summary of Designed Library Passes}
+
+Across the development of EpiScaf, three major library design passes (DP3, DP4, and DP5) have populated distinct candidate pools under evolving backbone generators and clash filters, summarized in Table~\ref{tab:passes}. This document catalogs the in-silico target definitions, component arms, selection rules, and campaign outputs for each pass; experimental synthesis orders and binding outcomes are tracked separately in \texttt{05\_synthesized\_libraries.pdf}.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{>{\raggedright\arraybackslash}p{1.6cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{3.2cm} >{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{3.3cm}}
+    \toprule
+    \textbf{Pass} & \textbf{Generator and Predictor} & \textbf{Scope} & \textbf{Selected Rows} & \textbf{Current Status} \\
+    \midrule
+    DP3 (DP2 pool) & RFdiffusion1 / RFdiffusion3, MPNN, AlphaFold3 & 10 SAbDab mAbs (Lawson 4-filter passes) & 403 EpiScaf in 1,000-member pool & Ordered and assayed (\texttt{IM226}, \texttt{IM229}) \\
+    DP4 & RFdiffusion3, ProteinMPNN, AlphaFold3 & C1--C6 + 8VDL + LX PfEMP1/EPCR minibinders & 14,241 EpiScaf + 21,759 minibinders & Ordered and assayed (\texttt{IM0276}) \\
+    DP5 & RFD4-Proteina v7, MSA-on AlphaFold2 & 1,014 campaigns (SAbDab, \texttt{dropIslands}, mapping, polyclonal) & 24,213 oligos designed on Tamarind & Designed; 280 Gemini R1 tasks exported \\
+    \bottomrule
+  \end{tabular}
+  \caption{High-level comparison of EpiScaf in-silico library design passes.}
+  \label{tab:passes}
+\end{table}
+
+\section{DP3 and DP4 In-Silico Libraries}
+
+The DP3 scaffold set was built from Lawson's \texttt{dp2.parquet} design ledger, contributing 403 scaffolded epitope designs across 10 monoclonal antibodies inside a 1,000-member PepSeq pool alongside pMHC and published control binders. Every DP3 design sent into synthesis passed all four classical acceptance thresholds simultaneously: epitope RMSD at most 1.0~\AA, overall RMSD at most 2.0~\AA, mean predicted aligned error below 5.0~\AA, and zero heavy-atom clashes against the solved Fab structure.
+
+To span both failing and passing metric space and test minimal epitope hypotheses systematically, DP4 expanded into seven EpiScaf arms totaling 14,241 constructs paired with 21,759 LatentX PfEMP1/EPCR minibinders for 36,000 rows in \texttt{data/\allowbreak libraries/\allowbreak dp4\_library.csv} (Table~\ref{tab:dp4_arms}). All candidate-pool designs were drawn from a 357,789-row superset archived in git at \texttt{data/\allowbreak libraries/\allowbreak dp4\_superset.csv.gz}, while full cluster trajectories and AlphaFold3 outputs live under \texttt{/tgen\_labs/\allowbreak altin/\allowbreak alphafold3/\allowbreak workspace/\allowbreak episcaf\_v2\_bneff}.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{>{\raggedright\arraybackslash}p{2.2cm} >{\raggedright\arraybackslash}p{5.8cm} >{\raggedright\arraybackslash}p{3.0cm} r}
+    \toprule
+    \textbf{Component} & \textbf{Scientific Role and Selection Rule} & \textbf{Accessibility Metric} & \textbf{Rows} \\
+    \midrule
+    C1 whole epitope & Top 20 per known-Ab epitope under \texttt{antibody\_softgate} (56 mAbs) & Real Fab clash & 1,120 \\
+    C2 single island & Top 20 per isolated single island (87 island runs across 46 mAbs) & Real Fab clash & 1,600 \\
+    C3 polyclonal 12-mer & Top 10 per tiled 12-mer window on \texttt{1D2K}, \texttt{4WAT}, and \texttt{6M0J} & Native-aware cylinder & 4,390 \\
+    C4 linear 30-mers & Unscaffolded 30-mer reference tiles across target antigens & None (linear) & 2,033 \\
+    C5 titration & Farthest-point metric-space sample (50 per mAb) spanning pass and fail regimes & Real Fab clash & 2,715 \\
+    C6 controls & Top 15 C1 winners with island-to-Ala or 6-mer scaffold perturbations & Derived from C1 & 2,325 \\
+    8VDL conserved & Conserved PfEMP1 EPCR-binding epitope top-29 per run (epitope and hotspot arms) & Real Fab clash & 58 \\
+    LX minibinders & Separate de novo PfEMP1/EPCR binder arm co-encoded in DP4 & LatentX metrics & 21,759 \\
+    \midrule
+    \textbf{Total} & & & \textbf{36,000} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Component breakdown of the 36,000-row DP4 design library.}
+  \label{tab:dp4_arms}
+\end{table}
+
+Figure~\ref{fig:dp4_scaffolds} shows representative de novo scaffold topologies produced for known-antibody targets, illustrating how 103-residue proteins pack diverse $\alpha/\beta$ cores beneath fixed epitope side chains. Because DP3 assayed only four-filter passes, C5 intentionally used farthest-point sampling over the C1 candidate pool to cover nearly the full range of epitope RMSD, overall RMSD, pAE, and clashes (Figure~\ref{fig:c5_cov}), creating true variance for training binding predictors on \texttt{IM0276}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.72\textwidth]{scaffolds_trio.png}
+  \caption{Three distinct 103-residue scaffold folds holding the same epitope conformation in red.}
+  \label{fig:dp4_scaffolds}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.96\textwidth]{c5_titration_coverage.png}
+  \caption{DP4 C5 titration sample coverage (blue) versus full 140,716-design C1 pool (grey) and single-axis uniform reference (red) across all five sampled geometric and clash axes.}
+  \label{fig:c5_cov}
+\end{figure}
+
+\section{DP5 Campaign Composition and Experimental Design}
+
+DP5, our fifth pooled design pass, totals 24,213 oligonucleotides assembled from 1,014 unique RFD4-v7 scaffolding campaigns, deduplicated from 1,021 planned task rows, together with linear and positive assay controls (Table~\ref{tab:dp5_plan}). Rather than dedicating every slot to best-effort designs on known complexes, the library is organized around EpiScaf's three primary applications and three fundamental biophysical questions.
+
+The three forward design categories test the three primary applications. First, \texttt{mAb scaffolding} tests known-epitope scaffolding by running \texttt{V7.RA} across 102 solved monoclonal complexes from SAbDab and keeping the top 10 designs per epitope (1,020 oligos). Second, \texttt{mAb epitope mapping} tests blind monoclonal epitope mapping on those same 102 antigens by withholding the antibody structure, running \texttt{growPatch} to enumerate 15- to 35-residue surface regions, and scaffolding the 5 patches per antigen best covering the true epitope with \texttt{V7.AOM}. To avoid leaking antibody-induced conformational changes, 56 of those 102 antigens start from an independently solved unbound crystal structure (\texttt{aLfi}), while 46 use the bound antigen chain (\texttt{aCfi}). Third, \texttt{polyclonal responses} tiles all 280 \texttt{growPatch} surface patches on three targets lacking solved antibody complexes using \texttt{V7.AOM}. Because AOM ranking noise can push clean models slightly below rank 10, both \texttt{V7.AOM} arms synthesize the top 20 designs per task (15,800 oligos combined).
+
+The remaining categories address three mechanistic questions. To test what minimal residue set suffices for binding, \texttt{dropIslands} runs 129 \texttt{V7.RA} campaigns on multi-island mAb epitopes after sequentially removing the shortest $1, \dots, n-1$ discontinuous islands down to the single longest island (1,290 oligos), while \texttt{linear controls} embed each of the 231 mAb islands unscaffolded at three positions inside 30-mer and 103-mer linkers alongside 10-residue polyclonal tiling (1,553 oligos, plus 200 reactive \texttt{IN2} human-virome 30-mer controls). To test sensitivity to geometry and folded context, \texttt{titration} draws 10 random non-top-10 designs per mAb run across the RMSD and clash range (1,020 oligos), and \texttt{mutated} creates 3,330 specificity controls by substituting each epitope island individually with poly-alanine and introducing 6-mer scaffold perturbations.
+
+\begin{table}[H]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4.5pt}
+  \begin{tabular}{>{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{6.5cm} r >{\raggedright\arraybackslash}p{2.3cm} r}
+    \toprule
+    \textbf{Category} & \textbf{Description} & \textbf{Tasks} & \textbf{Selection} & \textbf{Oligos} \\
+    \midrule
+    \texttt{mAb scaffolding} & 102 SAbDab mAb complexes scaffolded with \texttt{V7.RA} & 102 & top 10 & 1,020 \\
+    \quad $\hookrightarrow$ \texttt{titration} & Random non-top-10 designs from the 102 runs above (RMSD/clash spread) & 0 & random 10 & 1,020 \\
+    \quad $\hookrightarrow$ \texttt{mutated} & Top 10 above with per-island poly-Ala substitutions and 6-mer scaffold perturbations & 0 & 2--4 / design & 3,330 \\
+    \texttt{dropIslands} & Sequentially drop shortest $1:(n-1)$ islands on multi-island mAbs (\texttt{V7.RA}) & 129 & top 10 & 1,290 \\
+    \texttt{mAb epitope mapping} & Top 5 \texttt{growPatch} patches per mAb target (\texttt{aLfi} on 56 targets, \texttt{V7.AOM}) & 510 & top 20 & 10,200 \\
+    \texttt{polyclonal responses} & All \texttt{growPatch} patches on \texttt{1D2K}, \texttt{4WAT}, and \texttt{6M0J} (\texttt{V7.AOM}) & 280 & top 20 & 5,600 \\
+    \texttt{linear controls} & Unscaffolded mAb islands in 30/103-mers (1,386) + polyclonal tiling (167) & 0 & fixed tiling & 1,553 \\
+    \texttt{polyclonal controls} & Commonly seroreactive 30-mer peptides from the prior \texttt{IN2} virome panel & 0 & fixed subset & 200 \\
+    \midrule
+    \textbf{Total} & & \textbf{1,021} & & \textbf{24,213} \\
+    \bottomrule
+  \end{tabular}
+  \caption{DP5 library categories and oligonucleotide counts (1,021 planned task rows deduplicated to 1,014 unique campaigns).}
+  \label{tab:dp5_plan}
+\end{table}
+
+\section{Composite Score Outcomes Across the 1,014 Campaigns}
+
+Across all 1,014 completed Tamarind campaigns, \textbf{596 epitopes (59\%)} produced at least one design reaching the 1.8 composite pass threshold, and \textbf{531 epitopes (52\%)} achieved a top-10 median of 1.8 or higher (Figure~\ref{fig:waterfall}). Two patterns stand out across the tracks: very few targets produce one lucky pass amidst nine failures (leaving only 7 percentage points between best-of-10 and top-10 median pass rates), and the upper step from roughly 2.48 to 2.65 aligns with switching from orange \texttt{AOMclash} (capped at 2.55 by its soft clash gate) to purple \texttt{RAclash}. Three-island and low-helix motifs cluster on the failing left, while 1- and 2-island helical motifs dominate the passing right.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{dp5_fig1_waterfall.png}
+  \caption{Top-10 composite score distributions across all 1,014 completed DP5 epitopes sorted by top-10 median (black curve). Dark bars span interquartile ranges and light whiskers span full top-10 ranges, colored blue when at least one design reaches $\ge 1.8$ ($n = 596$) and red otherwise ($n = 418$). Lower tracks show pass status, category, clash method (orange \texttt{AOMclash}, purple \texttt{RAclash}), island count, helical fraction, and residue length.}
+  \label{fig:waterfall}
+\end{figure}
+
+\section{Effects of Island Count, Secondary Structure, and Blind Mapping}
+
+Pass rates depend strongly on both island fragmentation and native secondary structure (Figure~\ref{fig:islands_helix}). By island count, passing yields fall from \textbf{75\%} on single-island motifs ($n = 215$, median 2.35) to \textbf{63\%} on two-island motifs ($n = 513$, median 2.17) and \textbf{39\%} on three-island motifs ($n = 285$, median 0.93). Secondary structure exerts an even larger shift: pass rates sit at \textbf{34\%} and \textbf{26\%} below 0.40 helical fraction before climbing to \textbf{51\%} (0.4--0.6), \textbf{62\%} (0.6--0.8), and \textbf{90\%} at or above 0.80 helical fraction ($n = 339$). Physically, an $\alpha$-helix stabilizes its local $(i, i+4)$ hydrogen-bond network internally, whereas $\beta$-strands and loops require long-range backbone hydrogen bonds or exact side-chain packing from the surrounding 103-mer core.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth]{dp5_fig2_islands_helix.png}
+  \caption{Best composite score per epitope ($n = 1,013$) by discontinuous island count (left) and native $\alpha$-helical residue fraction (right). Teal circles mark \texttt{V7.RA} campaigns ($n = 230$); pink circles mark \texttt{V7.AOM} campaigns ($n = 783$); horizontal black bars mark bin medians.}
+  \label{fig:islands_helix}
+\end{figure}
+
+Separating the two blind approximations in \texttt{mAb epitope mapping} (Figure~\ref{fig:aom_alfi}) shows that starting from an unbound antigen structure (\texttt{aLfi}) limits precision far more than AOM clash estimation. Holding coordinates fixed while switching \texttt{RA} to \texttt{AOM} (left, $n = 463$) yields \textbf{94\% recall} and \textbf{88\% precision} ($242 / 275$). Switching to unbound \texttt{aLfi} coordinates against bound \texttt{aCfi} targets (middle, $n = 230$) preserves \textbf{91\% recall} yet drops precision to \textbf{64\%} ($87 / 137$), and combining both approximations (right, $n = 225$) gives \textbf{57\% precision} and \textbf{86\% recall}. Those false positives sit near $y \approx 0.65$ and show 1.0 to 3.0~\AA\ RMSD rearrangement between unbound and bound crystal epitopes, so testing whether unbound-state scaffolds bind in solution is a central goal of DP5's 56 \texttt{aLfi} mapping targets.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\textwidth]{dp5_fig3_aom_alfi.png}
+  \caption{Decomposing blinded mapping error into AOM clash estimation and unbound \texttt{aLfi} antigen input. Horizontal axes plot blinded top-20 best composite; vertical axes re-score those exact 20 designs against bound \texttt{RA + aCfi} truth; dashed lines at 1.8 mark quadrants. Left: AOM vs.\ RA ($n = 463$, colored by \texttt{aLfi} blue or \texttt{aCfi} orange). Middle: \texttt{aLfi} vs.\ \texttt{aCfi} ($n = 230$). Right: combined \texttt{AOM + aLfi} ($n = 225$). Color in the middle and right panels encodes unbound-to-bound crystal RMSD from dark purple (0~\AA) to yellow ($\ge 3$~\AA).}
+  \label{fig:aom_alfi}
+\end{figure}
+
+\section{Polyclonal Surface Tiling, Compute Cost, and Island Pruning}
+
+Across the three polyclonal serum targets scaffolded exhaustively with \texttt{V7.AOM} (Figure~\ref{fig:polyclonal}), pass rates follow antigen fold directly: \textbf{78 of 125 patches (62\%)} passed on the $\alpha$-helical PfRH5 bundle (\texttt{4WAT}), \textbf{50 of 102 patches (49\%)} passed on the mixed $\alpha/\beta$ \emph{Coccidioides} chitinase CF antigen (\texttt{1D2K}), and only \textbf{7 of 53 patches (13\%)} passed on the $\beta$-sheet and disulfide-loop SARS-CoV-2 Spike RBD (\texttt{6M0J}), leaving sparse coverage across the receptor-binding motif. In parallel, our Gemini Round-1 wave array (\texttt{scripts/dp5/}) completed all 280 polyclonal tasks locally, generating 152,816 backbones with 76,033 passing AOM pre-filtering and exporting 50,114 top candidate rows to \texttt{polyclonal\_responses\_selected.csv.gz} as a reproducibility benchmark alongside Tamarind's runs.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.80\textwidth]{dp5_fig4_polyclonal.png}
+  \caption{\texttt{V7.AOM} surface coverage across all \texttt{growPatch} patches on PfRH5 (\texttt{4WAT}, $n = 125$), chitinase (\texttt{1D2K}, $n = 102$), and SARS-CoV-2 Spike RBD (\texttt{6M0J}, $n = 53$). Top panels plot best score by island count; bottom maps show passing patches as horizontal rows sorted by start position, with colored blocks indicating scaffolded islands below grey exposed-residue ticks ($\text{relSASA} \ge 0.20$).}
+  \label{fig:polyclonal}
+\end{figure}
+
+Total Tamarind compute across all 1,014 campaigns came to \textbf{21,240 WH} (mean 20.9 WH, median 19.9 WH per epitope; Figure~\ref{fig:cost}). \texttt{V7.AOM} categories (\texttt{mAb epitope mapping} median 18.0 WH; \texttt{polyclonal responses} median 22.0 WH) split bimodally between Round-1 stops at 7.2 WH and 4-round completions near 31 to 32 WH, while \texttt{V7.RA} categories (\texttt{mAb scaffolding} median 20.7 WH; \texttt{dropIslands} median 18.7 WH) split across Round-1 passes (11.4 WH), Round-2 futility stops (18 to 21 WH), and 5-round climbs (up to 48.8 WH). Finally, dropping the single shortest peripheral contact island across 89 paired \texttt{dropIslands} mAb runs (Figure~\ref{fig:dropislands}) rescues \textbf{12 failing epitopes above 1.8} while losing only 2, testing directly in DP5 when 1- to 5-residue loop contacts are energetically dispensable constraints.
+
+\begin{figure}[H]
+  \centering
+  \begin{minipage}[t]{0.47\textwidth}
+    \centering
+    \includegraphics[width=0.92\textwidth]{dp5_fig5_cost.png}
+    \caption{Per-epitope compute distributions across all four DP5 scaffolded categories (solid lines: medians; dashed lines: means).}
+    \label{fig:cost}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.49\textwidth}
+    \centering
+    \includegraphics[width=0.92\textwidth]{dp5_fig6_dropislands.png}
+    \caption{Full $n$-island ($x$) vs.\ shortest-island-dropped $(n-1)$-island ($y$) \texttt{V7.RA} best scores across 89 mAb pairs (teal: helical; yellow: non-helical; labels: dropped residue count).}
+    \label{fig:dropislands}
+  \end{minipage}
+\end{figure}
+
+\end{document}

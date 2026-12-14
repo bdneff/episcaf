@@ -1,0 +1,152 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{array}
+\usepackage[labelfont=bf,font=small,skip=6pt]{caption}
+\usepackage{parskip}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.80}
+
+\title{\textbf{EpiScaf Project Description}\\[4pt]
+\large Scientific Motivation, Core Applications, and Repository Map}
+\author{}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\vspace{-18pt}
+
+\section{The Conformational Epitope Problem and Motivation}
+
+Identifying the molecular features of an antigen responsible for antibody recognition is fundamental to understanding immune responses. Mapping these epitopes directly supports vaccine design, therapeutic antibody development, and the serological characterization of infection and disease. Most antibodies recognize three-dimensional surface patches that bring together residues from separate regions of the polypeptide chain. Because those regions depend on the intact fold of the antigen, systematic epitope mapping remains difficult to scale.
+
+Existing experimental and computational methods each address only part of this problem. Alanine scanning mutagenesis measures the functional role of single side chains, yet testing higher-order combinations scales poorly and cannot separate residues that contact an antibody directly from buried residues that stabilize the fold. Linear peptide tiling scans whole proteomes rapidly, though chopping a protein into short fragments destroys conformational epitopes whose recognition depends on tertiary structure. Cyclic peptides recover local turns, while their geometry remains restricted by cyclization chemistry and cannot span multiple discontinuous segments. X-ray crystallography and cryo-electron microscopy resolve intact antibody-antigen interfaces at atomic detail, yet solving complexes one pair at a time cannot survey large polyclonal repertoires. Sequence- and structure-based predictors such as DiscoTope score per-residue antigenicity, while offering no direct experimental test of whether a predicted patch is sufficient for binding.
+
+EpiScaf addresses this gap by isolating arbitrary three-dimensional surface regions of an antigen inside small, independently folded de novo proteins. Generative motif scaffolding builds a 103-residue synthetic protein around the target epitope residues, referred to as epitope \emph{islands}, so the grafted patch holds its native backbone geometry while the surrounding scaffold avoids steric overlap with an approaching antibody (Figure~\ref{fig:concept}). In this workflow, steric access is evaluated against the antibody's antigen-binding fragment, known as the Fab.
+
+\begin{figure}[H]
+  \centering
+  \begin{minipage}[b]{0.34\textwidth}
+    \centering
+    \includegraphics[height=3.3cm,keepaspectratio]{antigen_epitope.png}\\[3pt]
+    {\small\textbf{(a)} Native antigen and patch}
+  \end{minipage}\hfill
+  \begin{minipage}[b]{0.32\textwidth}
+    \centering
+    \includegraphics[height=3.3cm,keepaspectratio]{design_scaffold.png}\\[3pt]
+    {\small\textbf{(b)} 103-residue scaffold}
+  \end{minipage}\hfill
+  \begin{minipage}[b]{0.32\textwidth}
+    \centering
+    \includegraphics[height=3.3cm,keepaspectratio]{scaffold_antibody.png}\\[3pt]
+    {\small\textbf{(c)} Scaffold with Fab}
+  \end{minipage}
+  \caption{The core EpiScaf grafting concept. \textbf{(a)} A target three-dimensional surface patch is identified in red on the grey native antigen structure. \textbf{(b)} Generative scaffolding builds a 103-amino-acid support protein in grey that holds the red epitope residues in their native geometry. \textbf{(c)} Superposing the scaffold onto the native interface tests whether the new support core clears the approaching antibody Fab shown in blue.}
+  \label{fig:concept}
+\end{figure}
+
+We pair this computational design step with our lab's multiplexed PepSeq platform to test tens of thousands of constructs together in a single assay. In PepSeq, pooled DNA oligonucleotides are translated in a reducing bacterial cell-free extract while each nascent protein stays covalently linked to its own DNA barcode for high-throughput sequencing readout. Linear peptide tiling is a library-design shortcut rather than a limitation of PepSeq itself, because the platform displays whatever amino acid sequence is encoded in the oligonucleotide pool. Our standard 349-nucleotide oligo format reserves 20 nucleotides at each end for constant PCR and display adapters, leaving 309 coding nucleotides and setting every scaffold in these libraries to 103 amino acids. Because the cell-free extract lacks eukaryotic glycosylation enzymes and endoplasmic-reticulum disulfide isomerases, prospective conformational antibody targets are chosen to avoid required glycans or disulfide-locked loops and are verified to bind natively rather than on a denaturing Western blot.
+
+\section{Core Applications and Scientific Questions}
+
+We structure the EpiScaf platform around three primary problems that share the same computational engine and experimental readout, summarized in Table~\ref{tab:applications}. In known-epitope scaffolding, both the antibody structure and the contact patch are known from an experimental complex, so the goal is to isolate that epitope on a standalone mini-protein that retains antibody binding independently of the parent antigen. In monoclonal antibody mapping, the antibody binds the antigen at an unknown site, so we enumerate candidate three-dimensional surface patches across the antigen with \texttt{growPatch} and screen which scaffolded patches reproduce binding. In polyclonal response profiling, a serum sample reacts against a known antigen at one or more unmapped sites, so we tile the accessible antigen surface into candidate three-dimensional patches to resolve the targets of the polyclonal repertoire. Our main polyclonal benchmark antigens are the \emph{Coccidioides} complement-fixation chitinase antigen (\texttt{1D2K}), the \emph{Plasmodium falciparum} reticulocyte-binding protein homolog 5 PfRH5 (\texttt{4WAT}), and the SARS-CoV-2 Spike receptor-binding domain (\texttt{6M0J}).
+
+When no solved antibody complex exists for a target antigen, clash filtering cannot inspect an explicit Fab structure and instead relies on an empirical antibody occupancy map (Figure~\ref{fig:patches}). To build that occupancy map, we align solved antibody-antigen structures from the Structural Antibody Database, SAbDab, into a shared canonical frame centered on the epitope and record where antibody heavy atoms typically sit above the epitope plane. A regression model trained on spatial descriptors inside that frame then predicts whether a candidate scaffold intrudes into the space an antibody normally occupies.
+
+\begin{figure}[H]
+  \centering
+  \begin{minipage}[b]{0.29\textwidth}
+    \centering
+    \includegraphics[height=3.8cm,keepaspectratio]{seq_islands.png}\\[3pt]
+    {\small\textbf{(a)} Epitope islands}
+  \end{minipage}\hfill
+  \begin{minipage}[b]{0.29\textwidth}
+    \centering
+    \includegraphics[height=3.8cm,keepaspectratio]{growpatch_candidate.png}\\[3pt]
+    {\small\textbf{(b)} \texttt{growPatch} region}
+  \end{minipage}\hfill
+  \begin{minipage}[b]{0.40\textwidth}
+    \centering
+    \includegraphics[height=4.6cm,keepaspectratio]{aom_slice.png}\\[3pt]
+    {\small\textbf{(c)} Occupancy map cross-section}
+  \end{minipage}
+  \caption{Representing discontinuous patches and antibody accessibility without an antibody structure. \textbf{(a)} Red and orange segments highlight two separate polypeptide regions that meet on the grey antigen surface to form one conformational epitope. \textbf{(b)} When no antibody complex is known, \texttt{growPatch} proposes spatially compact surface patches directly on the antigen. \textbf{(c)} Cross-section of the empirical antibody occupancy map plotted in the canonical epitope frame, where darker blue shading indicates higher probability of antibody occupancy across solved SAbDab complexes. Scaffold atoms sitting outside the antigen surface past the dashed 4~\AA\ boundary contribute to the steric clash prediction, while interior atoms near the antigen core are excluded.}
+  \label{fig:patches}
+\end{figure}
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{>{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{5.5cm} >{\raggedright\arraybackslash}p{5.2cm}}
+    \toprule
+    \textbf{Application} & \textbf{Experimental Inputs} & \textbf{Design and Accessibility Strategy} \\
+    \midrule
+    Epitope scaffolding & Known antibody-antigen complex and contact epitope islands & Scaffold native islands and count heavy-atom clashes directly against the antibody Fab \\
+    Monoclonal antibody mapping & Unbound antigen structure and a reactive monoclonal antibody & Enumerate candidate patches with \texttt{growPatch} and filter clashes with the antibody occupancy map \\
+    Polyclonal response profiling & Target antigen such as \texttt{1D2K}, \texttt{4WAT}, or \texttt{6M0J} and reactive serum & Tile accessible antigen surface with \texttt{growPatch} and rank designs using the occupancy map \\
+    \bottomrule
+  \end{tabular}
+  \caption{The three primary EpiScaf applications and how available structural information sets the clash model.}
+  \label{tab:applications}
+\end{table}
+
+Beyond these three applied workflows, systematic control arms built into the PepSeq libraries allow us to test fundamental biophysical questions about antibody recognition. By removing individual islands from multi-island epitopes or titrating geometric accuracy across a single target, we can measure the minimal set of residues sufficient for recognition and determine how strongly binding degrades with small conformational shifts. By comparing scaffolds predicted to fold into rigid or compliant cores alongside native antigen structures, we can also examine how epitope conformational dynamics influence binding across different fold classes.
+
+\section{Evolution Across Pipeline Generations}
+
+The project spans three linked engineering and modeling generations that address distinct parts of the design problem, summarized in Table~\ref{tab:generations}. The shipped v2 workflow built the DP3 and DP4 libraries by separating backbone generation in RFdiffusion3 from sequence design in ProteinMPNN and structure validation in AlphaFold3. Each folded model was graded on antibody clashes, epitope root-mean-square deviation in Angstroms (RMSD) from the native complex, overall scaffold RMSD from the designed backbone, and AlphaFold's predicted aligned error (pAE), which estimates inter-residue positional uncertainty in Angstroms. Combining those four terms through gentle and steep sigmoids formed the soft-gate composite score. Readout from the 36,000-oligonucleotide DP4 library, assay \texttt{IM0276}, yielded 475 EpiScaf binding hits overall and 217 hits across 2,720 known-antibody designs. Evaluating held-out epitopes by the area under the receiver operating characteristic curve, ROC-AUC, showed that adding native epitope secondary structure and bound-state crystal rigidity lifts binding prediction from 0.733 on static design metrics alone to roughly 0.83.
+
+To lower failure rates on multi-island epitopes and scale blind surface mapping for DP5, the current v7 pipeline replaces RFdiffusion3 and ProteinMPNN with co-designed RFD4-Proteina sequences validated by AlphaFold2 with multiple sequence alignments enabled. When no experimental antibody complex exists, the v7 pipeline scores accessibility with John Altin's canonical-frame antibody occupancy map regression model, \texttt{aomclash\_model.pkl}. Across 1,014 unique scaffolding campaigns run on Tamarind for DP5, 596 epitopes produced at least one design clearing the 1.8 composite pass threshold. In parallel, the exploratory v3 branch in \texttt{episcaf\_v3/} tests whether replacing uniform heavy-atom distance cutoffs with per-residue energetic hot spots relaxes over-constrained contigs. Those energetic rankings are benchmarked against experimental alanine-scan binding free-energy changes from the SKEMPI database on the \texttt{3HFM} model complex, and future dynamics runs will test why bound-state rigidity separates binders when static unbound network models do not.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{>{\raggedright\arraybackslash}p{3.1cm} >{\raggedright\arraybackslash}p{5.0cm} >{\raggedright\arraybackslash}p{6.2cm}}
+    \toprule
+    \textbf{Generation} & \textbf{Core Method} & \textbf{Key Empirical Status} \\
+    \midrule
+    v2 (DP3 and DP4) & RFdiffusion3, ProteinMPNN, AlphaFold3, and soft-gate composite & DP4 assayed (\texttt{IM0276}, 36,000 oligos, 475 hits); additive context models lift ROC-AUC to roughly 0.83 \\
+    RFD4 v7 (DP5) & RFD4-Proteina, MSA-on AlphaFold2, \texttt{growPatch}, and \texttt{aomclash\_model.pkl} & 1,014 Tamarind DP5 campaigns completed (59\% passing); 280 Gemini polyclonal Round-1 tasks exported \\
+    v3 (Exploratory) & Per-residue energetic hot spots and conformational dynamics & 13 \texttt{3HFM} SKEMPI mutants benchmarked ($\rho = 0.746$); apo dynamics planned against DP4 pairs \\
+    \bottomrule
+  \end{tabular}
+  \caption{Summary of the three EpiScaf generations across design, evaluation, and library delivery.}
+  \label{tab:generations}
+\end{table}
+
+\section{Structure of the Project Handbook and Repository}
+
+\begin{sloppypar}
+To separate readable scientific documentation from web frontend assets and brief agent state files, this repository organizes project knowledge into the five LaTeX handbook documents listed in Table~\ref{tab:handbook}. Repository-wide status and agent contracts live at the repository root in \texttt{HANDOFF.md}, \texttt{AGENTS.md}, \texttt{CLAUDE.md}, \texttt{VISION.md}, and \texttt{DEPLOY\_\allowbreak PENDING.md}. Files serving the public web pilot remain under \texttt{docs/} alongside \texttt{PLATFORM.md} and \texttt{RESULTS\_\allowbreak SCHEMA.md}, historical v2 markdown memos live under \texttt{archive/\allowbreak docs/}, and downloaded PDFs stay outside version control in the parent \texttt{\_inbox/} directory. The LaTeX manuscript for the DP4 binding study stays in \texttt{manuscript/}, while exploratory energetics work stays parked under \texttt{episcaf\_\allowbreak v3/}.
+\end{sloppypar}
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{>{\raggedright\arraybackslash}p{5.3cm} >{\raggedright\arraybackslash}p{9.0cm}}
+    \toprule
+    \textbf{Handbook Document} & \textbf{Scope and Ownership} \\
+    \midrule
+    \texttt{01\_project\_description.tex} & Scientific problem statement, core applications, project evolution, and repository map \\
+    \texttt{02\_vision\_north\_star.tex} & Long-term scientific and platform goals, operating principles, and deferred items (mirrored in \texttt{VISION.md}) \\
+    \texttt{03\_pipeline\_description.tex} & End-to-end technical specification for RFD4 v7, legacy v2 reproducibility, and PepSeq oligo encoding \\
+    \texttt{04\_designed\_libraries.tex} & In-silico catalog of DP3, DP4, and DP5 targets, component arms, selection rules, and storage paths \\
+    \texttt{05\_synthesized\_libraries.tex} & Ledger of ordered oligonucleotide pools, assay readouts, and empirical conclusions from DP3 and DP4 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Contents of the five living documents under \texttt{handbook/}.}
+  \label{tab:handbook}
+\end{table}
+
+\end{document}

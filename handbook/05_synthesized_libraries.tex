@@ -1,0 +1,126 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=0.80in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage[labelfont=bf,font=small,skip=6pt]{caption}
+\usepackage{parskip}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5.5pt}
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.80}
+
+\title{\textbf{EpiScaf Synthesized Libraries and Assay Findings}\\[4pt]
+\large Wet-Lab Oligonucleotide Orders, Experimental Readouts, and Binding Determinants}
+\author{}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\vspace{-18pt}
+
+\section{Synthesis Orders and Experimental Assay Ledger}
+
+This document records strictly which EpiScaf libraries have been encoded into DNA oligonucleotides, synthesized for PepSeq cell-free display, and assayed against monoclonal antibodies or polyclonal serum (Table~\ref{tab:orders}). Separating ordered pools and measured binding readouts from unassayed in-silico campaigns keeps experimental evidence cleanly distinct from predicted geometry scores.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{>{\raggedright\arraybackslash}p{1.8cm} >{\raggedright\arraybackslash}p{3.8cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{5.2cm}}
+    \toprule
+    \textbf{Library} & \textbf{Order File and Format} & \textbf{Assay Run(s)} & \textbf{Experimental Summary} \\
+    \midrule
+    DP3 & 1,000-member 349-nt PepSeq pool (403 EpiScaf) & \texttt{IM226} (0.1 pM), \texttt{IM229} (1 pM) & 8 of 10 mAbs yielded clean readouts (377 cognate designs); established accessibility prior \\
+    DP4 & \texttt{data/libraries/\allowbreak dp4\_order\_file.csv} (36,000 verified 349-nt oligos) & \texttt{IM0276} & 475 EpiScaf binding hits (217/2,720 in known-Ab C1+C2); native context drives ROC-AUC to $\sim 0.83$ \\
+    DP5 & 24,213 designed oligos (1,014 RFD4 v7 campaigns) & Not yet synthesized or assayed & Ready for oligo encoding and synthesis order; tests mapping, \texttt{dropIslands}, and \texttt{aLfi} rearrangement \\
+    \bottomrule
+  \end{tabular}
+  \caption{Status of PepSeq oligonucleotide orders and binding assays across DP3, DP4, and DP5.}
+  \label{tab:orders}
+\end{table}
+
+\section{DP3 Experimental Binding Readout (\texttt{IM226} and \texttt{IM229})}
+
+DP3 provided our first non-circular binding label on PepSeq-displayed 103-mers. In PepSeq, each library member is quantified by sequencing after pulldown with a target monoclonal antibody relative to a paired no-antibody background control (\texttt{NoAb}) on the same plate. Binding is measured by cognate log-enrichment, $\log_{10}(1 + \text{Ab}) - \log_{10}(1 + \text{NoAb})$, where positive values place a construct above the diagonal. Because \texttt{IM226} (6 antibodies at 0.1 pM) and \texttt{IM229} (2 antibodies at 1 pM) used different antibody concentrations and bead-capture orders, absolute read counts are not comparable across runs or antibodies, so all quantitative comparisons center each metric within its own antibody.
+
+Of the 10 target antibodies, 8 assayed cleanly (\texttt{4xwo} had insufficient antibody yield and \texttt{7a3t} had too small an epitope for RMSD discrimination), yielding 377 cognate scaffolded designs (Table~\ref{tab:dp3_abs}). Across all 8 antibodies, scaffolded designs consistently enriched above the \texttt{NoAb} baseline, confirming that 103-residue de novo scaffolds retain cognate antibody recognition in bacterial cell-free extract.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{llrrr}
+    \toprule
+    \textbf{Antibody} & \textbf{Assay Run} & \textbf{Cognate Designs} & \textbf{Median Log-Enrichment} & \textbf{Fraction Above Baseline} \\
+    \midrule
+    \texttt{7ox3} & \texttt{IM226} & 193 & 1.68 & 1.00 \\
+    \texttt{5fhx} & \texttt{IM226} & 149 & 0.42 & 0.81 \\
+    \texttt{6o9i} & \texttt{IM226} &  12 & 1.44 & 1.00 \\
+    \texttt{8pww} & \texttt{IM229} &  11 & 1.85 & 1.00 \\
+    \texttt{8jnk} & \texttt{IM226} &   6 & 1.23 & 1.00 \\
+    \texttt{8cz8} & \texttt{IM226} &   3 & 0.86 & 1.00 \\
+    \texttt{6xxv} & \texttt{IM226} &   2 & 1.65 & 1.00 \\
+    \texttt{8db4} & \texttt{IM229} &   1 & 0.79 & 1.00 \\
+    \bottomrule
+  \end{tabular}
+  \caption{DP3 per-antibody cognate scaffold counts, median log-enrichment, and fraction above the \texttt{NoAb} baseline (joined via \texttt{scripts/build\_dp3\_binding\_join.py}).}
+  \label{tab:dp3_abs}
+\end{table}
+
+Because every synthesized DP3 scaffold already cleared all four static quality filters, the dataset could not separate passers from failures, and pooled correlations mixed antibody-level offsets with design quality (for instance, pooled epitope RMSD correlated at $r = -0.41$ yet dropped to $r = -0.14$ within antibody). Stripping antibody offsets revealed that accessibility measured by the native-aware cylinder surrogate was the strongest within-antibody predictor ($r = -0.22$), followed by epitope RMSD ($r = -0.14$) and overall RMSD ($r = -0.08$), while global mean pAE carried essentially no signal ($r = +0.07$; Figure~\ref{fig:dp3_metrics}). That ranking established the 0.45 / 0.25 / 0.20 / 0.10 prior weights still carried inside the v7 composite score.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\textwidth]{dp3_metric_binding.png}
+  \caption{DP3 design metrics versus cognate log-enrichment across 377 designs. Top row: pooled correlations across all 8 antibodies (black regression lines). Bottom row: within-antibody correlations colored by target antibody (points and per-antibody lines), isolating true within-epitope signal where native-aware cylinder accessibility ($r = -0.22$) leads.}
+  \label{fig:dp3_metrics}
+\end{figure}
+
+\section{DP4 Ordered Pool and Assay Readout (\texttt{IM0276})}
+
+DP4 was encoded into 349-nucleotide oligonucleotides with pinned 20-nucleotide adapters and gated through round-trip translation into \texttt{data/libraries/dp4\_order\_file.csv} (36,000 rows for Twist synthesis, mirrored in the 2-column \texttt{dp4\_quote\_file.csv}). After initial assembly at 37,083 constructs, the 2026-07-21 cull to 35,962 scaled C6 controls to top-15 per antibody using \texttt{scripts/filter\_c6\_depth.py} without re-randomizing scaffold hexamers, deduplicated 286 shared sequences, dropped 60 designs with 2-residue islands lacking computable clashes, and normalized \texttt{design\_ID} prefixes. The 2026-07-23 top-up added 19 designs per 8VDL run (moving top-10 to top-29 cleanly from saved metrics) to land on 36,000 oligos: 14,241 EpiScaf constructs plus 21,759 LX PfEMP1/EPCR minibinders.
+
+Experimental readout from assay \texttt{IM0276} returned \textbf{475} EpiScaf binding hits overall. Within the known-antibody arms C1 and C2, 217 of 2,720 constructs (\textbf{8.0\%}) bound their cognate monoclonal antibody, breaking down to \textbf{15.3\%} hit rate for C1 whole-epitope top-ranked designs, \textbf{6.2\%} for C5 metric-space titration designs, and \textbf{2.9\%} for C2 single-island scaffolds.
+
+\section{Empirical Determinants of Scaffold Binding in DP4}
+
+Joining \texttt{IM0276} outcomes to design metrics and native antibody-antigen crystal structures across the 56 independent mAb epitopes (\texttt{results/dp4\_ml/dp4\_ml\_findings.tex}) answered whether re-tuning the composite weights improves binding prediction or whether missing native-context variables dominate (Figure~\ref{fig:binder_ml}). Fitting logistic regression on the 9 per-design metrics alone raised repeated grouped-CV ROC-AUC only from \textbf{0.733} (the hand-set composite baseline) to \textbf{0.741}, showing that the sigmoid composite was already near optimal for static design outputs. Adding epitope secondary-structure counts (helix, strand, island count) lifted logistic ROC-AUC to \textbf{0.783}, and adding bound-state crystal rigidity and interface burial brought both logistic regression (\textbf{0.810}) and random forest (\textbf{0.811}) up cleanly, whereas deep multilayer perceptrons overfit on 56 epitopes (\textbf{0.654}).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth]{binder_ml_v2.png}
+  \caption{Feature block ablation across four model families under epitope-grouped cross-validation ($n = 56$ epitopes). Left: ROC-AUC moving from design metrics alone to adding native secondary structure and dynamics features (dashed grey line: unfit composite baseline 0.73). Right: precision-recall AUC against the 8\% base rate (dotted line: chance 0.08).}
+  \label{fig:binder_ml}
+\end{figure}
+
+Testing gradient-boosted trees with cross-feature interactions forbidden versus allowed across tree depths established that the binding signal is purely additive and mildly nonlinear. Depth-1 additive stumps reached \textbf{0.846} out-of-fold ROC-AUC, while allowing deeper interactions degraded generalization monotonically down to \textbf{0.822} (depth 2) and \textbf{0.783} (depth 6 to 8), matching smooth single-feature response curves (Figure~\ref{fig:shapes}) and outperforming the static composite across the full false-positive range (Figure~\ref{fig:roc}). To avoid artificially narrow confidence intervals across correlated cross-validation repeats, \texttt{scripts/\allowbreak binding\_v1b\_heldout.py} evaluates paired differences clustered at the independent epitope level ($n = 56$), giving out-of-fold ROC-AUC \textbf{0.832} for \texttt{CLEAN\_STATIC\_FEATURES} (\texttt{v1b}) versus \textbf{0.825} for \texttt{v1} (difference $+0.0076$, 95\% confidence interval $[-0.0414, +0.0465]$).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.96\textwidth]{additive_shapes.png}
+  \caption{Learned single-feature partial-dependence curves from the interaction-free additive model in DP4 across all fifteen design, secondary-structure, and native-context features.}
+  \label{fig:shapes}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.58\textwidth]{roc_comparison.png}
+  \caption{Held-out epitope ROC curves for full-feature models (solid blue and purple, AUC 0.82 to 0.83) versus design-only models (dashed), hand-set composite (orange, 0.73), and Lawson's four-filter rule (green operating point).}
+  \label{fig:roc}
+\end{figure}
+
+Comparing the 21 binding epitopes against the 35 non-binding epitopes uncovered an important mechanistic distinction. Bound-state crystal B-factor rigidity (\texttt{epi\_bfac\_z} median $-0.79$ vs.\ $-0.33$, Mann-Whitney $p < 0.001$), holo elastic-network rigidity ($p = 0.001$), and smaller buried surface area ($\Delta\text{SASA}$ median 891 vs.\ 1255~\AA$^2$, $p = 0.010$) all separated binders, whereas static apo elastic-network flexibility computed with the antibody removed showed no separation at all (median 0.20 vs.\ 0.27, $p = 0.76$). Furthermore, within-antibody composite correlation holds on helical epitopes ($r = +0.23$) and vanishes on loopy epitopes ($r = +0.03$), showing that static crystal structures alone cannot separate intrinsically pre-organized epitopes from flexible ones clamped by antibody binding.
+
+\section{DP5 Synthesis Readiness and Planned Experimental Tests}
+
+While DP5's 24,213 constructs are designed and documented, the library has not yet been ordered or synthesized. Once assayed on PepSeq, DP5 is structured to answer four direct experimental questions that DP4 left open: whether \texttt{V7.AOM} blind mapping over \texttt{growPatch} regions recovers true monoclonal antibodies across 510 tasks, how much antibody binding tolerates the 1.0 to 3.0~\AA\ backbone differences observed between 56 unbound \texttt{aLfi} structures and their bound co-crystal complexes, whether dropping 1- to 5-residue peripheral islands in the 129 \texttt{dropIslands} runs rescues experimental binding alongside composite scores, and how well \texttt{growPatch} plus \texttt{V7.AOM} resolves polyclonal reactivity on \texttt{1D2K}, \texttt{4WAT}, and \texttt{6M0J}.
+
+\end{document}

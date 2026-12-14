@@ -48,10 +48,10 @@ native-aware cylinder surrogate stands in). PI: John Altin.
   `/scratch`. Full map in memory `filesystem-map`.
 - Small derived results that figures depend on: `results/` (tracked).
 - Living manuscript: `manuscript/` (LaTeX → `manuscript/main.pdf`).
-- Reference docs: `docs/PIPELINE.md` (the authoritative end-to-end run order), `docs/DP4_LIBRARY.md`
-  (the deliverable's full reference), `docs/DP4_RESULTS_ANALYSIS.md` (staged plan for reading the
-  assay binding data when it returns), `docs/WORKFLOW.md` (git/compute loop); `docs/REORG.md` and
-  `docs/MIGRATION.md` are dated historical records.
+- Reference docs: `HANDOFF.md` (repo root current state) and `handbook/` (five LaTeX/PDF guides:
+  project description, vision, pipeline, designed libraries, and synthesized libraries).
+  Web platform map: `docs/PLATFORM.md`. Historical v2 docs (`PIPELINE.md`, `DP4_LIBRARY.md`,
+  `DP4_RESULTS_ANALYSIS.md`, `WORKFLOW.md`, `REORG.md`, `MIGRATION.md`) live in `archive/docs/`.
 
 ## Commands that verify
 - `python tests/test_scoring.py`                      # scorer unit tests (no data)

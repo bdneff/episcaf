@@ -9,21 +9,13 @@ this file defers to them wherever they disagree.
 1. **`CLAUDE.md`** (repo root): the operating contract for *how* to work here (one step at a
    time, reproducible by construction, verify against data, don't drive the cluster). It applies
    to every session regardless of model. `AGENTS.md` points here too.
-2. **`README.md`** (root) and **`docs/PIPELINE.md`**: what the shipped **v2** method is, and the
-   authoritative end-to-end run order (RFdiffusion3 → ProteinMPNN → AlphaFold3 → scoring →
-   PepSeq oligos).
-3. **`docs/DP4_LIBRARY.md`** and **`docs/DP4_RESULTS_ANALYSIS.md`**: the current v2 deliverable
-   (the DP4 PepSeq library, ordered) and the staged plan for reading the assay data when it
-   returns. This is v2's open loop (see Current state).
-4. **`episcaf_v3/README.md`**: what the **v3** avenue is and why (summary below).
-5. **`episcaf_v3/docs/DECISIONS.md`**: v3's decision spine (D1–D7). Every methodological
-   choice is a dated entry with its rationale and a reproducible check. **Start here to see
-   exactly where v3 stands.** It is the fastest way to get current.
-6. **`episcaf_v3/manuscript/main.pdf`** (source in `manuscript/sections/*.tex`): v3's living
-   manuscript. Read top to bottom to get up to speed on the science.
-7. **`docs/WORKFLOW.md`**: the two-machine git/compute loop (below).
-8. **`docs/PLATFORM.md`**: the Cloud Run + Gemini web platform and RFD4 engine (its own source
-   of truth).
+2. **`handbook/` (PDFs + TeX)** and **`archive/docs/PIPELINE.md`**: readable project handbook covering v7, v2, DP3, DP4, and DP5; historical v2 markdown docs live in `archive/docs/`.
+3. **`archive/docs/DP4_LIBRARY.md`** and **`archive/docs/DP4_RESULTS_ANALYSIS.md`**: historical v2 DP4 markdown ledgers (consolidated in `handbook/04_designed_libraries.pdf` and `handbook/05_synthesized_libraries.pdf`).
+4. **`episcaf_v3/README.md`**: what the **v3** avenue is and why (currently parked).
+5. **`episcaf_v3/docs/DECISIONS.md`**: v3's decision spine (D1 to D7).
+6. **`episcaf_v3/manuscript/main.pdf`** (source in `manuscript/sections/*.tex`): v3's living manuscript.
+7. **`archive/docs/WORKFLOW.md`**: the two-machine git/compute loop (below).
+8. **`docs/PLATFORM.md`**: the Cloud Run + Gemini web platform and RFD4 engine (its own source of truth).
 
 Deeper background notes (read-only, optional; written by the prior Claude sessions) live at
 `~/.claude/projects/-Users-bneff-Desktop-projects-episcaf-episcaf-v2/memory/`. Start at
@@ -89,7 +81,7 @@ current v3 work (D2).
   ~0.81-0.85, and that holo complex rigidity predicts scaffold binding whereas static apo GNM
   rigidity does not (`p = 0.76`); full write-up in `results/dp4_ml/dp4_ml_findings.tex` and
   `results/feature_model/FEATURE_CATALOG.md`.
-- **v3 / D2 (paused while RFD4/DP5 runs):** per-residue energetic validation on the 3HFM pilot
+- **v3 / D2 (parked):** per-residue energetic validation on the 3HFM pilot
   against SKEMPI alanine-scan ΔΔG (`episcaf_v3/docs/DECISIONS.md` D2; criterion is precision, not
   recall) has benchmarked bare IE, LJ-only, 20-frame MM-GBSA, and Tamarind StaB-ddG across all 13
   measured mutants (`rho = 0.746`, `MAE = 1.174 kcal/mol` in

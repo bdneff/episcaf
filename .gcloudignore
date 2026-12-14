@@ -9,6 +9,8 @@
 data/
 results/
 manuscript/
+handbook/
+archive/
 dp4_8vdl/
 **/__pycache__/
 *.pyc

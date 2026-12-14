@@ -69,6 +69,12 @@ tmp/
 !manuscript/figures/*.png
 !manuscript/figures/*.pdf
 !manuscript/main.pdf
+# Living project handbook (LaTeX sources + compiled PDFs)
+!handbook/
+!handbook/*.pdf
+!handbook/figures/
+!handbook/figures/*.png
+!handbook/figures/*.pdf
 # episcaf_v3 living manuscript (its own tree): keep the built PDF + figures viewable on GitHub
 !episcaf_v3/manuscript/main.pdf
 !episcaf_v3/manuscript/figures/

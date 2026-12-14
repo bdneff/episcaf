@@ -1,0 +1,208 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=0.80in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage[labelfont=bf,font=small,skip=6pt]{caption}
+\usepackage{parskip}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5.5pt}
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.80}
+
+\title{\textbf{EpiScaf Pipeline Description}\\[4pt]
+\large RFD4 v7 Generation, Scoring, Legacy v2 Reference, and PepSeq Oligo Encoding}
+\author{}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\vspace{-18pt}
+
+\section{Overview of the RFD4 v7 Production Pipeline}
+
+In the earlier v2 workflow, we generated protein backbones with RFdiffusion3, designed sequences afterward with ProteinMPNN, and validated folds with AlphaFold3. The current v7 pipeline (\texttt{AltinLab/\allowbreak epitope-universe}, commit \texttt{d8c0594}, mirrored in \texttt{episcaf\_\allowbreak service/\allowbreak rfd4/}) replaces backbone generation and sequence design with RFD4-Proteina, which samples the 103-residue backbone and its amino acid sequence together in a single diffusion trajectory around the fixed native epitope segments, known as epitope \emph{islands}. We then pass each designed sequence alone to AlphaFold2 via ColabFold, with multiple sequence alignments enabled and structural templates turned off, to test whether the sequence folds back into the intended geometry on its own.
+
+Every scaffold in this workflow is fixed at 103 amino acids because of our pooled oligonucleotide synthesis format. Standard 349-nucleotide PepSeq oligo pools reserve 20 nucleotides at each end for constant polymerase chain reaction (PCR) and display adapters, leaving 309 coding nucleotides, or 103 codons. Keeping that 103-residue length fixed keeps designs directly comparable across library generations even as longer oligo pools become available.
+
+Checking whether a folded scaffold leaves room for an approaching antibody depends on whether an experimental complex exists. When a solved complex is available in the Protein Data Bank (PDB), we use the \texttt{V7.RA} configuration (\texttt{--scale v7}, real antibody), which superposes each design onto the native epitope and counts heavy-atom overlaps directly against the antibody's antigen-binding fragment, the Fab. When no antibody structure exists, as in blind monoclonal mapping or polyclonal serum profiling, we use \texttt{V7.AOM} (\texttt{--scale v7aom}, antibody occupancy map), which estimates clashing residues with a regression model trained across 1,036 solved complexes in the Structural Antibody Database, SAbDab. Across John Altin's 24-epitope Tamarind evaluation panel, \texttt{V7.RA} averaged 26.1 Tamarind weighted hours (WH) per epitope, while \texttt{V7.AOM} averaged 19.5 WH across 12 easier targets. On a general target list, budgeting roughly 26 WH per epitope remains sensible for either mode.
+
+\section{Iterative Round Workflow and Input Preparation}
+
+AlphaFold2 sequence folding accounts for roughly 95\% of a campaign's GPU compute cost, whereas RFD4 generation is comparatively cheap. Organizing a campaign as a sequence of rounds lets us filter generated backbones locally for antibody clashes before spending AlphaFold2 compute on their sequences (Figure~\ref{fig:flow}).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.64\textwidth]{rfd4_fig1_flow.png}
+  \caption{Stages of a single epitope campaign from initial setup (Step 0) through the iterative round loop (Steps 1 to 7). Orange boxes mark the local pre-AlphaFold2 clash filter; blue and green boxes mark candidate selection and AlphaFold2 sequence folding. Measured Tamarind compute costs appear at the bottom: roughly 1.3 WH per 100-design RFD4 job, 0.17 WH per 8-design RFD4 job, and 0.034 WH per AlphaFold2 prediction.}
+  \label{fig:flow}
+\end{figure}
+
+\subsection{Input Structure Preparation and Epitope Motif Definition}
+
+Setup runs once before Round 1. The preparation code downloads the target PDB structure, warns if crystallographic resolution is worse than 3.0~\AA, strips hydrogens and non-protein \texttt{HETATM} records such as waters, ions, ligands, and glycans, and records the native epitope backbone coordinates (\texttt{N}, \texttt{CA}, \texttt{C}, \texttt{O} in island order) for all later Kabsch rigid-body alignments. Under \texttt{V7.RA}, focal antibody heavy and light chains are read from SAbDab's chain-role table, falling back to non-epitope chains with at least 10 heavy-atom pairs within 4.5~\AA\ of the epitope plus any partner chain sharing at least 20 contacts. If \texttt{require\_antibody\_detection} is set and no antibody chains are found, the run aborts before submitting GPU jobs.
+
+RFD4 never receives the antibody chains and sees only the epitope's native antigen chain by default. When an epitope spans multiple chains or high residue numbers, \texttt{--rfd4-\allowbreak compact-\allowbreak input} extracts only the epitope islands onto a single chain numbered from 1 with a 9-residue gap between islands so RFD4 keeps them separate. During de novo sampling, backbone coordinates and native amino acid identities of the epitope islands are held fixed, total length is set to 103 residues, and \texttt{unindexMotif} is enabled. Enabling \texttt{unindexMotif} instructs RFD4 to honor only the total 103-residue length while remaining free to rearrange both the order of islands along the sequence and the linker lengths between them. Each RFD4 output returns a \texttt{motif\_\allowbreak residue\_map}, such as \texttt{R312-328>\allowbreak R28-44;\allowbreak R362-364>\allowbreak R83-85}, mapping each native island onto the 103-mer; any design splitting an island or omitting motif residues is discarded as \texttt{BadResidueMap}.
+
+\subsection{Round-1 De Novo Sampling and Seeded Partial Diffusion}
+
+Round 1 generates sequences de novo at 100 designs per RFD4 call, cutting Tamarind job-startup overhead roughly in half relative to 8-design calls. Under \texttt{V7.RA}, Wave 0 runs 5 jobs for 500 backbones and checks them against the antibody; if fewer than 150 pass, additional waves request $1.2 \times \text{shortfall} / \text{survival rate}$ backbones up to a hard cap of 1,000 before calling AlphaFold2. Up to 150 survivors are chosen at random for AlphaFold2, and remaining survivors enter a de novo reservoir for later rounds. Under \texttt{V7.AOM}, Round 1 runs a single wave of 3 jobs for 300 backbones, retains the top 130 by predicted clash score, folds 100 chosen at random, and saves 30 in the reservoir.
+
+If a campaign does not meet a stopping rule after Round 1, later rounds mix local refinement around top models with continued de novo search. Across all designs folded in completed rounds, the pipeline selects up to 5 seeds with \texttt{composite > 0.5} separated by at least 1.0~\AA\ CA RMSD after superposing on the native epitope. Each seeded round submits 25 eight-design jobs for 200 backbones in total: up to 10 partial-diffusion child jobs at two noise levels and at least 15 fresh de novo jobs. Partial diffusion adds Gaussian noise partway along RFD4's 60-step reverse trajectory while holding the epitope pinned, then denoises back into a folded sequence and structure. Replay ablations showed that a noise fraction of 0.3 stays trapped inside the parent's conformational basin, with 0 of 3,219 children clearing the 0.3~\AA\ CA-RMSD duplicate cutoff, so v7 uses only noise fractions 0.5 (local repacking) and 0.8 (broader fold rearrangements).
+
+Before calling AlphaFold2 in a seeded round, children within 0.3~\AA\ CA RMSD of any previously kept design or seed are removed. Up to 100 remaining children are chosen by farthest-point sampling so AlphaFold2 tests distinct conformations rather than one cluster, and up to 50 fresh de novo survivors fill the remaining slots up to the 150-design cap, drawing from the Round-1 reservoir whenever children are scarce. Table~\ref{tab:v7_params} summarizes the full parameter set for both configurations.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{>{\raggedright\arraybackslash}p{3.9cm} >{\raggedright\arraybackslash}p{4.9cm} >{\raggedright\arraybackslash}p{4.9cm}}
+    \toprule
+    \textbf{Parameter} & \textbf{\texttt{V7.RA} (\texttt{--scale v7})} & \textbf{\texttt{V7.AOM} (\texttt{--scale v7aom})} \\
+    \midrule
+    Round-1 backbones & 5 jobs $\times$ 100 = 500 (extra waves up to 1,000 while $<150$ pass) & 3 jobs $\times$ 100 = 300 (single wave) \\
+    Pre-AF2 clash filter & $\le 3$ clashing residues (shadow rule) & Best $1.3 \times \text{cap}$ by estimate per wave and class (130 in Round 1) \\
+    Round-1 AF2 folds & 150 random survivors (rest to reservoir) & 100 random from the 130 (30 to reservoir) \\
+    Seeded round jobs & \multicolumn{2}{>{\raggedright\arraybackslash}p{10.2cm}}{25 jobs $\times$ 8 = 200 backbones (up to 10 child at $0.5, 0.8$ + 15 de novo); $\le 150$ to AF2} \\
+    Seeds carried forward & \multicolumn{2}{>{\raggedright\arraybackslash}p{10.2cm}}{Up to 5 pooled over all rounds, composite $>0.5$, $\ge 1.0$~\AA\ CA RMSD apart} \\
+    Duplicate cutoff & \multicolumn{2}{>{\raggedright\arraybackslash}p{10.2cm}}{Drop children within $0.3$~\AA\ CA RMSD of any kept design or seed} \\
+    Quality stop (top-10 median) & $\ge 2.6$ & $\ge 1.8$ (AOM ceiling is $2.55$; runs $\sim 0.6$ lower) \\
+    Futility stop & After Round 2 if best composite $<0.8$ & Off (per-epitope AOM bias can under-score viable targets) \\
+    Hard round cap & 5 rounds & 4 rounds \\
+    Average compute & 26.1 WH across 24 epitopes (range 11--49) & 19.5 WH across 12 easier epitopes (budget $\sim 26$) \\
+    \bottomrule
+  \end{tabular}
+  \caption{Campaign parameters for \texttt{V7.RA} and \texttt{V7.AOM} at commit \texttt{d8c0594}.}
+  \label{tab:v7_params}
+\end{table}
+
+\section{Antibody Clash Counting and Occupancy Estimation}
+
+\subsection{Known-Antibody Clashes and the Antigen-Shadow Rule}
+
+To measure whether a scaffold avoids the antibody binding site under \texttt{V7.RA}, we superpose the design's epitope backbone onto the native PDB epitope by Kabsch alignment without outlier rejection and transform all non-epitope scaffold heavy atoms into the complex frame. Epitope atoms are excluded from clash counting because they form the native interface. Under a strict cutoff, any scaffold residue with a heavy atom within 4.0~\AA\ of an antibody heavy atom counts as a clash.
+
+That strict 4.0~\AA\ rule causes false clashes right where the chain leaves an epitope island. Because SAbDab defines islands using residues with at least 20\% relative solvent-accessible surface area ($\text{relSASA} \ge 0.20$), a partially buried antigen residue next to an island endpoint can lie within 4.0~\AA\ of the antibody while remaining unfixed. Any scaffold continuation exiting that island must pass through that omitted native residue's position, causing 99\% of 1,381 designs on PDB \texttt{8SOW} to fail under the strict rule and leaving only 6 Round-1 passes. The native-antigen shadow rule resolves this boundary effect: a scaffold heavy atom within 4.0~\AA\ of the Fab is excused if it lies within 1.5~\AA\ of any native antigen heavy atom while staying at least 2.5~\AA\ from every Fab heavy atom. That adjustment keeps genuine steric overlaps penalized while raising Round-1 passes on \texttt{8SOW} from 6 to 42. Before AlphaFold2, \texttt{V7.RA} admits backbones with at most 3 shadow-clashing residues; tightening to $\le 1$ raises per-fold yield slightly on open targets yet starves AlphaFold2 batches on crowded targets where only 37\% clear 1 clash.
+
+\subsection{Estimating Clashes without an Antibody Structure}
+
+When no antibody structure exists, \texttt{aomclash\_model.pkl} predicts the shadow-rule clash count from antigen and scaffold coordinates alone (Figure~\ref{fig:aom_slice}). It places each design in a canonical epitope frame centered at the epitope CA centroid: $+z$ points outward away from the local antigen CA centroid within 25~\AA, $+x$ follows the leading in-plane principal axis from first to last epitope residue, and $y = z \times x$. Averaging binary 4.0~\AA\ antibody-occupancy grids across 1,036 SAbDab complexes produces a $33^3$ probability field at 2~\AA\ spacing across $\pm 32$~\AA.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.52\textwidth]{aom_slice.png}
+  \caption{Cross-section of the empirical antibody occupancy map in the canonical epitope frame. The red dot marks the epitope centroid and the red arrow marks the outward $+z$ normal toward the typical antibody region (dark blue shading). Scaffold atoms more than 4~\AA\ outside the native antigen surface (above the dashed line) are scored against the occupancy grid, whereas atoms close to the native antigen core (grey dot) are excluded.}
+  \label{fig:aom_slice}
+\end{figure}
+
+For each scaffold, the scorer evaluates that smoothed field at scaffold atoms more than 4.0~\AA\ outside the native antigen surface and feeds 111 geometric descriptors (15 occupancy sums, 70 radial-by-height atom counts, 24 scaffold/epitope shape terms, and 2 outward-cylinder atom counts) into a histogram gradient-boosted regressor trained on $\log(1 + \text{clashes})$ across 65,703 backbones and 17,116 AlphaFold2 models from 24 epitopes. Under leave-one-epitope-out validation, predictions track true shadow clashes at Spearman $\rho = 0.67$ on backbones and $\rho = 0.76$ on AlphaFold2 models (MAE 4.2 residues). Because predicted levels shift systematically across targets, reaching 30 to 40 on clean \texttt{10OP} backbones, a fixed numerical threshold can drop an entire target. \texttt{V7.AOM} therefore pre-filters strictly by within-epitope rank, keeping the top $1.3 \times \text{AF2 cap}$ backbones per wave (130 of 300 in Round 1), and sets \texttt{composite} to missing (\texttt{None}) if AOM scoring fails so unscored designs never receive a silent zero-clash bonus.
+
+\section{Composite Scoring Function and Stopping Criteria}
+
+For each sequence folded by AlphaFold2, the pipeline takes the top-ranked model (\texttt{rank\_001} of 5) and computes four lower-is-better metrics: epitope backbone RMSD over \texttt{N}, \texttt{CA}, \texttt{C}, and \texttt{O} against the native PDB, overall CA RMSD across all 103 residues against the RFD4 backbone, mean predicted aligned error (pAE) across the $103 \times 103$ matrix in Angstroms, and antibody clashes. Mapping each metric onto $(0, 1)$ through $s(x; m, k) = [1 + \exp(k(x - m))]^{-1}$, the composite score combines an additive \texttt{base} term with a multiplicative \texttt{gate}:
+{\small
+\begin{align*}
+  \text{composite} &= \text{base} + 2 \cdot \text{gate}, \\
+  \text{base} &= 0.45\,s(\text{clashes}; 3, 0.8) + 0.25\,s(\text{epiRMSD}; t, 4/t) + 0.20\,s(\text{allRMSD}; 2, 4) + 0.10\,s(\text{pAE}; 5, 0.8), \\
+  \text{gate} &= s(\text{epiRMSD}; t, 12/t) \cdot s(\text{allRMSD}; 2, 6) \cdot s(\text{pAE}; 5, 2.4) \cdot s_{\text{clash}}(\text{clashes}),
+\end{align*}
+}
+where $m$ is the midpoint where $s = 0.5$, $k$ controls steepness, $t = 0.6$~\AA\ is the strict epitope-RMSD target, and $s_{\text{clash}}$ is $s(\text{clashes}; 3.0, 1.2)$ under \texttt{V7.RA} or $s(\text{estimate}; 3.4, 0.4)$ under \texttt{V7.AOM} (Figure~\ref{fig:sigmoids}).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.96\textwidth]{rfd4_fig2_sigmoids.png}
+  \caption{Sigmoidal transformations for the four composite metrics at $t = 0.6$~\AA. Blue curves (\texttt{base term}) combine by weighted sum with weights $w$ shown in each panel, staying below $1.0$ so imperfect Round-1 models still maintain a smooth ranking gradient for seeding. Orange curves (\texttt{pass gate}) multiply together to add $+2.0$ only when all four midpoints are cleared together. Vertical dotted lines mark the four midpoints: 3 clashes, 0.6~\AA\ epitope RMSD, 2.0~\AA\ overall CA RMSD, and 5.0~\AA\ mean pAE.}
+  \label{fig:sigmoids}
+\end{figure}
+
+Separating \texttt{base} ($< 1.0$) from $2 \cdot \text{gate}$ prevents a design with zero clashes from scoring well when the epitope itself misfolds, because failing any single limit drives the orange product near zero. The pass threshold of \textbf{1.8} sits right on the algebraic boundary where three metrics are well inside their limits (0.3~\AA\ epitope RMSD, 1.0~\AA\ overall RMSD, 3.0~\AA\ pAE, 0 clashes) and one sits exactly on its midpoint ($s = 0.50$), cutting \texttt{gate} in half to $\approx 0.49$ and landing $\text{base} + 2 \cdot \text{gate}$ at 1.71 to 1.78 (Table~\ref{tab:worked}). Crossing 1.8 therefore requires clearing all four midpoints simultaneously: epitope RMSD below 0.6~\AA, overall RMSD below 2.0~\AA, mean pAE at most 5.0~\AA, and 0 to 2 clashes. Under \texttt{V7.AOM}, the shallower gate $(3.4, 0.4)$ matches the expected RA gate value given the 4.2-residue prediction error, delivering 90\% precision at 72\% recall against true RA passes.
+
+\begin{table}[H]
+  \centering
+  \small
+  \setlength{\tabcolsep}{3.8pt}
+  \begin{tabular}{c r r r r r r r c}
+    \toprule
+    \textbf{Case} & \textbf{Clashes} & \textbf{Epi RMSD} & \textbf{All RMSD} & \textbf{Mean pAE} & \textbf{Base} & \textbf{Gate} & \textbf{Composite} & \textbf{Passes ($\ge 1.8$)} \\
+    \midrule
+    A & 0  & 0.30 & 0.8 & 3.0  & 0.914 & 0.962 & 2.839 & yes \\
+    B & 2  & 0.30 & 0.8 & 3.0  & 0.812 & 0.760 & 2.332 & yes \\
+    C & 0  & 0.45 & 1.5 & 4.0  & 0.840 & 0.810 & 2.460 & yes \\
+    D & 0  & 0.90 & 1.0 & 3.5  & 0.716 & 0.002 & 0.720 & no (epitope RMSD) \\
+    E & 3  & 0.30 & 1.0 & 3.5  & 0.718 & 0.484 & 1.687 & no (3 clashes) \\
+    F & 12 & 3.00 & 4.0 & 12.0 & 0.001 & 0.000 & 0.001 & no \\
+    \bottomrule
+  \end{tabular}
+  \caption{Worked \texttt{V7.RA} composite scores at $t = 0.6$~\AA\ showing why missing a single limit keeps total score below 1.8.}
+  \label{tab:worked}
+\end{table}
+
+To ensure each epitope yields a full PepSeq shortlist rather than stopping after 3 borderline hits, v7 tracks the \textbf{top-10 median composite} after each round. Under \texttt{V7.RA}, clean 0- to 1-clash models score 2.68 to 2.83, so the campaign stops on quality once the top-10 median reaches \textbf{2.6}, stops on futility after Round 2 if the best composite stays below \textbf{0.8}, and caps at Round 5. Under \texttt{V7.AOM}, because $s(0; 3.4, 0.4) = 0.796$ imposes an algebraic ceiling of $0.963 + 2(0.796) = \mathbf{2.554}$ for any non-negative clash prediction, \texttt{V7.AOM} lowers its quality stop to \textbf{1.8}, disables futility stopping because per-target bias can hide viable epitopes early, and caps at Round 4. Across John's 24-epitope \texttt{V7.RA} panel (Figure~\ref{fig:ra24}), 10 targets passed with top-10 medians from 2.48 to 2.87 while 14 failed cleanly below 1.70. Across 12 shared targets run blinded under \texttt{V7.AOM} (Figures~\ref{fig:aom12_aom} and~\ref{fig:aom12_ra}), 8 shortlists held true real-antibody top-10 medians $\ge 1.8$ and 10 held at least one real passing design; ranking discrepancies on atypical antibody orientations such as \texttt{5SY8} motivated synthesizing top 20 per epitope on AOM arms in DP5.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.74\textwidth]{rfd4_eval_ra24.png}
+  \caption{Live \texttt{V7.RA} performance across the 24-epitope benchmark panel. Purple boxes show interquartile ranges, center bars show medians, and points mark the top 10 designs per target on composite score (dashed line at 1.8), epitope RMSD (0.6 and 1.0~\AA), and real Fab clashes (2 residues), above distinct Round-1 ancestor counts and total Tamarind compute in WH.}
+  \label{fig:ra24}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \begin{minipage}[t]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{rfd4_eval_aom12_aom.png}
+    \caption{Blinded \texttt{V7.AOM} campaigns on 12 targets plotted on the internal AOM scale (2.55 ceiling).}
+    \label{fig:aom12_aom}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{rfd4_eval_aom12_ra.png}
+    \caption{True real-antibody re-scoring of those exact same 10 selected models per target from Figure~\ref{fig:aom12_aom}.}
+    \label{fig:aom12_ra}
+  \end{minipage}
+\end{figure}
+
+\section{Legacy v2 Pipeline (RFdiffusion3, ProteinMPNN, and AlphaFold3)}
+
+\begin{sloppypar}
+For reproducing DP3 and DP4 datasets (\texttt{episcaf\_\allowbreak pipeline/}, \texttt{scripts/}, and \texttt{archive/\allowbreak docs/\allowbreak PIPELINE.md}), the shipped v2 pipeline separates backbone diffusion, sequence design, and structure validation across distinct stages on Gemini. Candidate epitopes are parsed into fixed-length 103-residue contigs by \texttt{stage01\_\allowbreak compile\_\allowbreak contigs.py} and emitted as RFdiffusion3 JSON inputs by \texttt{stage02\_\allowbreak emit\_\allowbreak rfd3\_\allowbreak inputs.py}, followed by SLURM GPU array generation (\texttt{rfd3\_\allowbreak array.sbatch}, 8 backbones per contig). ProteinMPNN then designs 8 sequences per backbone while holding the epitope sequence fixed (\texttt{stage03\_\allowbreak mpnn\_\allowbreak submit.py} via the \texttt{*\_\allowbreak fixed.pdb} contract), and AlphaFold3 refolds each sequence in single-sequence mode (\texttt{--norun\_\allowbreak data\_\allowbreak pipeline}, seed 1) through \texttt{af3\_\allowbreak array.sbatch}. Note that single-sequence folding was viable in v2's post-MPNN workflow, whereas our rounds-matched 24-epitope ablation proved that AlphaFold2 scoring of grafted RFD4 scaffolds strictly requires multiple sequence alignments (9 of 24 targets passing with alignments versus 5 of 23 without, collapsing targets \texttt{11HK}, \texttt{5VIG}, and \texttt{9NCD} to composite $\sim 0.7$).
+\end{sloppypar}
+
+Metrics are extracted by \texttt{stage05\_\allowbreak extract\_\allowbreak metrics.py} or \texttt{episcaf\_\allowbreak analysis/\allowbreak compute\_\allowbreak metrics.py} and ranked without hard pre-gates in \texttt{episcaf\_\allowbreak analysis/\allowbreak score.py} using presets in \texttt{episcaf\_\allowbreak analysis/\allowbreak presets.py}. Known-antibody arms (DP4 C1, C2, and 8VDL) use \texttt{antibody\_\allowbreak softgate}, which sums weighted sigmoids over real Fab clashes (0.45, midpoint 6.0, $k = 0.5$), epitope RMSD (0.25, midpoint 1.0, $k = 4.0$), overall RMSD (0.20, midpoint 2.0, $k = 4.0$), and intra-epitope pAE (0.10, midpoint 2.5, $k = 1.2$), plus a $+2.0$ pass bonus ($k = 12.0$) promoting full four-filter passers (epitope RMSD $\le 1.0$~\AA, overall RMSD $\le 2.0$~\AA, mean pAE $< 5.0$~\AA, and 0 clashes). When antibodies were unavailable in DP4's C3 tiled 12-mer arm, accessibility used a native-aware geometric cylinder surrogate above the epitope plane; for \texttt{growPatch} and DP5, \texttt{aomclash\_model.pkl} replaces that cylinder surrogate. Table~\ref{tab:v2_vs_v7} contrasts the v2 and v7 architectures.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{>{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{5.2cm} >{\raggedright\arraybackslash}p{5.5cm}}
+    \toprule
+    \textbf{Pipeline Stage} & \textbf{Legacy v2 (DP3 and DP4)} & \textbf{Current RFD4 v7 (DP5)} \\
+    \midrule
+    Backbone and sequence & RFdiffusion3 followed by ProteinMPNN & Joint RFD4-Proteina co-design with \texttt{unindexMotif} \\
+    Structure prediction & AlphaFold3 (\texttt{--norun\_data\_pipeline}, seed 1) & AlphaFold2 / ColabFold (5 models, 3 recycles, MSA on, no templates) \\
+    Search topology & Single-pass de novo sampling & Round 1 de novo plus Rounds 2 to 5 seeded partial diffusion ($0.5, 0.8$) \\
+    No-antibody clash score & Native-aware geometric cylinder & Canonical-frame 111-feature \texttt{aomclash\_model.pkl} \\
+    Composite target & Epitope RMSD midpoint 1.0~\AA, epitope pAE 2.5~\AA & Epitope RMSD midpoint 0.6~\AA, mean pAE 5.0~\AA \\
+    \bottomrule
+  \end{tabular}
+  \caption{Architectural differences between legacy v2 (DP3/DP4) and RFD4 v7 (DP5).}
+  \label{tab:v2_vs_v7}
+\end{table}
+
+\section{PepSeq Oligonucleotide Encoding}
+
+Moving ranked 103-residue amino acid sequences to DNA synthesis follows a strict encoding contract in \texttt{episcaf\_pipeline/oligo\_encoding/} and \texttt{scripts/stage07\_*}. Designed peptide lists are exported without headers as \texttt{name,seq} pairs using Unix LF line endings only by \texttt{stage07\_named\_peptides.py}, because CRLF endings cause the LadnerLab codon encoder to silently skip every sequence. Two SLURM encoding steps (\texttt{encode\_step1\_generate.sbatch} and \texttt{encode\_step2\_select.sbatch}) convert amino acid cores into DNA using DP3 codon weights and neural-network selection to minimize secondary structure, homopolymers, and undesired restriction sites.
+
+\begin{sloppypar}
+In \texttt{encode\_\allowbreak step2\_\allowbreak select.sbatch}, the flanking adapters must remain pinned explicitly to the 20-nucleotide constant PCR and display primer-binding sequences, because the encoder's internal default uses a 19-nucleotide form that yields 347-nucleotide oligos instead of the verified 349-nucleotide format of 309 coding nucleotides plus two 20-nucleotide flanks. Finally, \texttt{scripts/\allowbreak stage07\_\allowbreak order\_\allowbreak file.py} assembles the vendor order CSV and performs an automated round-trip translation check verifying that every 349-nucleotide DNA sequence begins and ends with the exact 20-nucleotide adapters and translates back identically to its 103-residue peptide sequence.
+\end{sloppypar}
+
+\end{document}

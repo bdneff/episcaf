@@ -1,0 +1,79 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=0.68in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{array}
+\usepackage[labelfont=bf,font=small,skip=4pt]{caption}
+\usepackage{parskip}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\setlength{\intextsep}{7pt}
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.80}
+
+\title{\vspace{-22pt}\textbf{EpiScaf Vision and North Star}\\[4pt]
+\large Long-Term Scientific and Platform Direction}
+\author{}
+\date{\vspace{-10pt}December 2026}
+
+\begin{document}
+\maketitle
+\vspace{-22pt}
+
+\section{Long-Term Scientific Direction}
+
+The current v2 and v7 scaffolding pipelines treat an epitope as a static set of antibody-contacting residues held rigidly to their crystal coordinates. While that geometric rule succeeds on well-structured helical interfaces, the DP4 binding readout showed that static design metrics behave very differently across epitope fold classes (Figure~\ref{fig:context}). Within-antibody correlations between the composite score and experimental binding reach $+0.23$ on helical epitopes yet drop to $+0.03$ on loopy ones, and crystallographic bound-state rigidity separates binders even when static unbound elastic network models show no separation. Our scientific north star is to move from purely static geometric constraints toward an energetic and dynamical formulation of epitope presentation.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.72\textwidth]{context_rules.png}
+  \caption{Within-antibody Spearman correlation between individual design metrics (rows) and experimental DP4 binding across native epitope context strata (columns). Blue cells indicate negative correlation, the expected direction when fewer clashes or lower RMSD improve binding, whereas red cells indicate positive correlation, the expected direction for the composite score. Moving from helical and rigid columns to loopy and flexible columns weakens both clash and composite correlations.}
+  \label{fig:context}
+\end{figure}
+
+In the exploratory \texttt{episcaf\_v3/} effort, we test whether identifying the subset of residues that carry most of the binding free energy allows us to fix those energetic hot spots strictly while relaxing identity constraints on neighboring structural contacts. Because static crystal structures only show the antibody-bound, or \emph{holo}, state, they cannot distinguish an epitope that is pre-organized in solution from one that only appears rigid when clamped by an antibody. To resolve that ambiguity, we pair unbound, or \emph{apo}, molecular dynamics simulations on native antigens with matched binder and non-binder scaffolds from DP4 and DP5. Understanding how permissive different epitope folds are to local flexibility will show whether induced-fit loops benefit from moderate conformational compliance around the native pose rather than maximal rigidity.
+
+Alongside better physics inside the generator, we aim to decouple scaffold search inside an epitope campaign from cross-target triage and library sizing. Inside a single campaign, a simple monotonic geometric objective such as the composite score, $\text{base} + 2 \cdot \text{gate}$, prevents an iterative generative loop from exploiting model quirks and keeps native epitope features constant across candidates. Across targets, however, training a calibrated, context-aware binding probability model on DP4 and DP5 outcomes will let us size shortlists directly from expected hit yield, $1 - \prod_i (1 - p_i)$, propagate antibody occupancy uncertainty without shifting arbitrary score thresholds, and allocate synthesis slots where binding probability is highest.
+
+\section{Platform and Compute Direction}
+
+On the engineering side, our north star is a self-serve platform that any lab member can run reproducibly without manual intervention or commercial vendor lock-in. A user should be able to upload an antigen structure, select either known antibody contacts or candidate surface patches from \texttt{growPatch}, submit a job, and inspect composite-ranked scaffolds in a browser viewer alongside downloadable coordinate files. Compute should execute cleanly on our internal Gemini SLURM cluster or controlled Google Cloud workers so structural inputs remain under lab control and marginal per-run cost stays transparent.
+
+Equally important is algorithmic parity with our validated production benchmarks while respecting measured infrastructure constraints. Our 24-epitope ablation demonstrated that turning off multiple sequence alignments during AlphaFold2 folding drops passing targets from 9 of 24 to 5 of 23 and collapses alignment-dependent designs. Rather than sacrificing accuracy to dodge alignment latency, the long-term compute architecture must pair cheap local or cloud GPU generation with efficient, alignment-enabled folding so every campaign reproduces the validated \texttt{V7.RA} and \texttt{V7.AOM} standards.
+
+\section{Operating Principles}
+
+Four working principles keep both scientific exploration and software changes reliable across sessions and contributors. First, every reported number, parameter, and figure must be reproducible by construction from a committed script and explicit input path. Second, empirical findings that settle a design choice or contradict standard priors belong directly in \texttt{AGENTS.md} with their source file so future models and collaborators see them immediately. Third, working workflows stay isolated from experimental changes, with one verified modification tested and committed at a time. Fourth, we record limitations and compute tradeoffs plainly, including cell-free expression constraints, static-structure blind spots, and realistic throughput limits on shared hardware.
+
+\section{Active Priorities and Deferred Work}
+
+Separating immediate milestones from parked or deferred work keeps development aligned with available compute and assay timelines, as summarized in Table~\ref{tab:roadmap}. Active work focuses on experimental follow-up as DP5 moves toward synthesis and establishing parity runs on Google Cloud once research credits and GPU quotas are allocated. Both v3 energetics and dynamics (expanding \texttt{MM-GBSA} on \texttt{3HFM} and running apo dynamics against DP4 pairs) and web interface polish remain parked for now.
+
+\begin{table}[H]
+  \centering
+  \footnotesize
+  \renewcommand{\arraystretch}{0.92}
+  \begin{tabular}{>{\raggedright\arraybackslash}p{4.0cm} >{\raggedright\arraybackslash}p{2.7cm} >{\raggedright\arraybackslash}p{9.8cm}}
+    \toprule
+    \textbf{Workstream} & \textbf{Status} & \textbf{Concrete Goal and Next Gate} \\
+    \midrule
+    DP5 library analysis & Active when assayed & Fit calibrated context-aware $P(\text{bind})$ models and test island deletion and geometric titration hypotheses \\
+    v7 cloud parity benchmark & Waiting on quota & Validate RFD4 v7 generation and MSA-on folding on Google Cloud or Gemini against Tamarind results \\
+    v3 energetics and dynamics & Parked & Complete 100-frame MM-GBSA resample on \texttt{3HFM} and run apo MD against DP4 binder pairs \\
+    Web pilot UI Audit Items 4 to 7 & Parked & Fix manual residue submit, chain forwarding, viewer dock offset, and stale copy once hosting is set \\
+    Batch surface and AF3/Boltz & Deferred & Expose custom round parameters, exhaustive whole-antigen batching, and alternative folding backends \\
+    \bottomrule
+  \end{tabular}
+  \caption{Separation of active scientific and compute priorities from parked or deferred platform work.}
+  \label{tab:roadmap}
+\end{table}
+
+\end{document}

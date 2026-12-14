@@ -7,8 +7,9 @@ model-agnostic: the same rules and the same living record apply whoever is drivi
 working under `episcaf_v3/`, also read `episcaf_v3/CLAUDE.md` (the v3-specific contract). This
 file does not restate them; it points to them so they don't drift.
 
-**To get oriented, read `docs/HANDOFF.md`.** It maps what this project is, what "v3" is and
-why, where everything lives, and the current open work. Start there, then follow its pointers.
+**To get oriented, read `HANDOFF.md` (repo root) and the five LaTeX/PDF guides in `handbook/`.**
+`HANDOFF.md` maps where everything lives and the current open work; historical v2 markdown notes
+live in `archive/docs/`. Start there, then follow its pointers.
 
 The four rules that catch people out:
 1. **One step at a time, logged.** In v3, nothing is a standard until it's a dated entry in
